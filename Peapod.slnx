@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Peapod.Core/Peapod.Core.csproj" />
+    <Project Path="src/Peapod.App/Peapod.App.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Peapod.Core.Tests/Peapod.Core.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,24 @@
+--- a/vendor/AwAUI/src/WebView/AwAUI.WebView.Win32/Win32WebViewBackend.cs
++++ b/vendor/AwAUI/src/WebView/AwAUI.WebView.Win32/Win32WebViewBackend.cs
+@@ -7,6 +7,7 @@
+ using System.Threading.Tasks;
+ using AwAUI.Graphics;
+ using AwAUI.Platform;
++using AwAUI.WebView;
+ using AwAUI.WebView.Win32.Interop;
+ 
+ namespace AwAUI.WebView.Win32;
+@@ -466,7 +467,12 @@
+             if (tryGetMsg(argsPtr, &msgPtr) < 0) return;
+             var getSrc = (delegate* unmanaged[Stdcall]<IntPtr, IntPtr*, int>)WebView2Com.GetVtableSlot(argsPtr, WebView2VtableSlots.WebMessageArgs_get_Source);
+             getSrc(argsPtr, &srcPtr);
+-            _events.OnWebMessageReceived(WebView2Com.TakeCoTaskMemString(msgPtr), WebView2Com.TakeCoTaskMemString(srcPtr));
++            // IWebViewEvents.OnWebMessageReceived 的第二个参数约定是「origin」，
++            // 而 WebView2 的 Source 是完整文档 URL（http://host/path/page.html）。
++            // 不规范化就会让宿主的 origin 校验把每一条真实用户操作都判成跨源丢弃。
++            string message = WebView2Com.TakeCoTaskMemString(msgPtr);
++            string sourceOrigin = WebViewBridgeProtocol.NormalizeOrigin(WebView2Com.TakeCoTaskMemString(srcPtr));
++            _events.OnWebMessageReceived(message, sourceOrigin);
+         });
+ 
+         // DocumentTitleChanged

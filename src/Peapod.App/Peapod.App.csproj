@@ -1,0 +1,61 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Peapod AwAUI 桌面宿主：AwAUI.Desktop 组合根 + AwAUI.WebView 多页宿主 + AwA.Arc 组件库。
+    桌面平台选择沿用 AwAUI 仓库的 buildTransitive 胶水（ProjectReference 不会自动导入 NuGet 的
+    buildTransitive，因此显式 Import）。
+  -->
+  <Import Project="$(AwAUIRoot)src/AwAUI.Desktop/buildTransitive/AwAUI.Desktop.props" />
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <RootNamespace>Peapod</RootNamespace>
+    <AssemblyName>Peapod</AssemblyName>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <!-- 组件 Props 胶水生成器：为 partial 组件生成 PropsEqual/AdoptProps，
+       否则父组件重建时子组件 Props 不会更新（Component.PropsEqual 默认恒真）。 -->
+  <Import Project="$(AwAUIRoot)src/Markup/AwAUI.Markup.Generator/buildTransitive/AwAUI.Markup.props" />
+  <ItemGroup>
+    <ProjectReference Include="$(AwAUIRoot)src/tools/AwAUI.Generators/AwAUI.Generators.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="../Peapod.Core/Peapod.Core.csproj" />
+
+    <!-- 桌面组合根与当前目标平台程序集。
+         注意：不要给 AwAUI.Desktop 传 AdditionalProperties=AwAUIDesktopTargetOS（见
+         vendor/AwAUI/samples/Directory.Build.targets 的说明）——那会让同一个项目在同一份
+         bin/obj 下出现“中立版”和“目标平台版”两个构建实例，引发 GenerateDepsFile 找不到
+         AwAUI.Rhi.D3D11.dll 这类竞态。AwAUI.Desktop 由平台元包经 ProjectReference 传递，
+         平台选择仍由 AwAUI.Desktop.props（按 RID / 宿主 OS）决定。 -->
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop.Windows/AwAUI.Desktop.Windows.csproj"
+                      Condition="'$(AwAUIDesktopTargetOS)' == 'Windows'" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop.macOS/AwAUI.Desktop.macOS.csproj"
+                      Condition="'$(AwAUIDesktopTargetOS)' == 'macOS'" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Desktop.Linux/AwAUI.Desktop.Linux.csproj"
+                      Condition="'$(AwAUIDesktopTargetOS)' == 'Linux'" />
+
+    <!-- 多页 WebView 宿主（内部按目标平台引用 WebView2 / WKWebView / WebKitGTK 后端） -->
+    <ProjectReference Include="$(AwAUIRoot)src/WebView/AwAUI.WebView.Desktop/AwAUI.WebView.Desktop.csproj"
+                      AdditionalProperties="AwAUIDesktopTargetOS=$(AwAUIDesktopTargetOS)" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.DevTools/AwAUI.DevTools.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Themes.Fluent/AwAUI.Themes.Fluent.csproj" />
+    <ProjectReference Include="$(AwAUIRoot)src/AwAUI.Imaging/AwAUI.Imaging.csproj" />
+
+    <!-- AwA.Arc 组件库（设计语言 + 120+ 控件） -->
+    <ProjectReference Include="$(ArcRoot)src/AwA.Arc.Core/AwA.Arc.Core.csproj" />
+    <ProjectReference Include="$(ArcRoot)src/AwA.Arc/AwA.Arc.csproj" />
+    <ProjectReference Include="$(ArcRoot)src/AwA.Arc.Themes.Corners/AwA.Arc.Themes.Corners.csproj" />
+    <ProjectReference Include="$(ArcRoot)src/AwA.Arc.Fonts/AwA.Arc.Fonts.csproj" />
+  </ItemGroup>
+
+  <!-- 桌面平台启动引导（AwAUI.Desktop.*.targets 注入静态注册调用） -->
+  <Import Project="$(AwAUIRoot)src/AwAUI.Desktop.Windows/buildTransitive/AwAUI.Desktop.Windows.targets"
+          Condition="'$(AwAUIDesktopTargetOS)' == 'Windows'" />
+  <Import Project="$(AwAUIRoot)src/AwAUI.Desktop.macOS/buildTransitive/AwAUI.Desktop.macOS.targets"
+          Condition="'$(AwAUIDesktopTargetOS)' == 'macOS'" />
+  <Import Project="$(AwAUIRoot)src/AwAUI.Desktop.Linux/buildTransitive/AwAUI.Desktop.Linux.targets"
+          Condition="'$(AwAUIDesktopTargetOS)' == 'Linux'" />
+</Project>

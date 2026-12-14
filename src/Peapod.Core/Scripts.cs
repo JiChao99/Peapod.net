@@ -1,0 +1,405 @@
+namespace Peapod.Core;
+
+/// <summary>
+/// 注入到被测页面的脚本：捕获预载、锚点解析、回放、诊断收集器。
+/// 对应 Go 版 scripts.go；桥接从 window.mygo.call 换成 AwAUI 的 window.awaui.postMessage。
+/// </summary>
+public static class Scripts
+{
+    /// <summary>
+    /// 注入到每个访客页面、位于其自身脚本之前。主页面上的可信用户操作被捕获并通过
+    /// window.awaui.postMessage 发回宿主。回放中的操作会置 window.__syncReplaying，
+    /// 捕获监听器据此忽略它们。
+    /// </summary>
+    public static string CapturePreload(string pageId)
+    {
+        var quoted = System.Text.Json.JsonSerializer.Serialize(pageId);
+        return $$"""
+        (() => {
+          const PAGE_ID = {{quoted}};
+          const TYPES = ['click', 'input', 'change', 'select', 'scroll', 'submit'];
+          const VALUE_TYPES = new Set(['text','search','email','url','tel','number','range','date','month','week','time','datetime-local','color']);
+          const MAX_SEL = 2048;
+          const MAX_VAL = 10000;
+
+          function escapeIdentifier(value) {
+            if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value);
+            let escaped = '';
+            const input = String(value);
+            for (let i = 0; i < input.length;) {
+              const cp = input.codePointAt(i);
+              const ch = String.fromCodePoint(cp);
+              const pos = i;
+              i += cp > 0xffff ? 2 : 1;
+              if (cp === 0) escaped += '\\fffd ';
+              else if ((cp >= 1 && cp <= 31) || cp === 127 || (pos === 0 && cp >= 48 && cp <= 57) || (pos === 1 && cp >= 48 && cp <= 57 && input[0] === '-')) escaped += '\\' + cp.toString(16) + ' ';
+              else if (pos === 0 && ch === '-' && input.length === 1) escaped += '\\-';
+              else if (cp >= 128 || ch === '-' || ch === '_' || /[a-zA-Z0-9]/.test(ch)) escaped += ch;
+              else escaped += '\\' + ch;
+            }
+            return escaped;
+          }
+
+          function escapeString(value) {
+            return String(value).replace(/[\\"\0\n\r\f]/g, (c) => {
+              switch (c) {
+                case '\\': return '\\\\';
+                case '"': return '\\"';
+                case '\0': return '\\fffd ';
+                case '\n': return '\\a ';
+                case '\r': return '\\d ';
+                default: return '\\c ';
+              }
+            });
+          }
+
+          function uniqueAnchor(selector, target, type) {
+            if (!selector || selector.length > MAX_SEL) return null;
+            try {
+              const matches = document.querySelectorAll(selector);
+              return matches.length === 1 && matches[0] === target ? { type, selector } : null;
+            } catch { return null; }
+          }
+
+          function buildAnchor(target) {
+            if (!target || target.nodeType !== 1) return null;
+            if (target.id) {
+              const a = uniqueAnchor('#' + escapeIdentifier(target.id), target, 'id');
+              if (a) return a;
+            }
+            const name = target.getAttribute && target.getAttribute('name');
+            if (name) {
+              const a = uniqueAnchor('[name="' + escapeString(name) + '"]', target, 'name');
+              if (a) return a;
+            }
+            const segments = [];
+            let current = target;
+            while (current && current.nodeType === 1) {
+              const tag = String(current.localName || current.tagName || '').toLowerCase();
+              if (!/^[a-z][a-z0-9-]*$/.test(tag)) return null;
+              let segment = tag;
+              const parent = current.parentElement;
+              if (parent) {
+                const siblings = Array.from(parent.children || []).filter((s) => String(s.localName || s.tagName || '').toLowerCase() === tag);
+                const index = siblings.indexOf(current);
+                if (index < 0) return null;
+                if (siblings.length > 1) segment += ':nth-of-type(' + (index + 1) + ')';
+              }
+              segments.unshift(segment);
+              current = parent;
+            }
+            return uniqueAnchor(segments.join(' > '), target, 'css');
+          }
+
+          function captureOperation(event) {
+            if (!event || !event.isTrusted || TYPES.indexOf(event.type) < 0) return null;
+            let target = event.target;
+            if (event.type === 'scroll' && (target === document || target === window)) {
+              target = document.scrollingElement || document.documentElement;
+            }
+            const anchor = buildAnchor(target);
+            if (!anchor) return null;
+            const tag = String(target.tagName || '').toLowerCase();
+            const inputType = String(target.type || '').toLowerCase();
+            if (tag === 'input' && (inputType === 'password' || inputType === 'file')) return null;
+
+            const operation = {
+              type: event.type,
+              anchor,
+              timestamp: Number.isFinite(event.timeStamp) ? event.timeStamp : Date.now(),
+            };
+            if (event.type === 'input' || event.type === 'change' || event.type === 'select') {
+              if (tag === 'input' && (inputType === 'checkbox' || inputType === 'radio') && typeof target.checked === 'boolean') {
+                operation.checked = target.checked;
+              } else if (tag === 'select' || tag === 'textarea' || (tag === 'input' && VALUE_TYPES.has(inputType))) {
+                const value = target.value;
+                if (typeof value === 'string' && value.length <= MAX_VAL) operation.value = value;
+                else if (typeof value === 'number' && Number.isFinite(value)) operation.value = value;
+              }
+            }
+            if (event.type === 'scroll') {
+              const scrollX = Number.isFinite(target.scrollLeft) ? target.scrollLeft : window.scrollX;
+              const scrollY = Number.isFinite(target.scrollTop) ? target.scrollTop : window.scrollY;
+              if (Number.isFinite(scrollX)) operation.scrollX = scrollX;
+              if (Number.isFinite(scrollY)) operation.scrollY = scrollY;
+            }
+            return operation;
+          }
+
+          // 同一次滚动会同时到达 document 与 window 的捕获监听器，记住已处理的事件，
+          // 让一次用户滚动只被捕获、只被镜像一次。
+          const seenEvents = new WeakSet();
+          const HIGH_FREQ = new Set(['input', 'scroll']);
+          const post = (payload) => {
+            if (!window.awaui || typeof window.awaui.postMessage !== 'function') return;
+            try { window.awaui.postMessage(JSON.stringify(payload)); } catch {}
+          };
+          let pending = null;
+          let scheduled = false;
+          const flush = () => {
+            scheduled = false;
+            const batch = pending;
+            pending = null;
+            if (!batch || window.__syncReplaying) return;
+            for (const byType of batch.values()) {
+              for (const event of byType.values()) {
+                if (event.type === 'scroll' && window.__syncReplayScrollUntil && Date.now() < window.__syncReplayScrollUntil) continue;
+                const operation = captureOperation(event);
+                if (operation) post({ pageId: PAGE_ID, operation });
+              }
+            }
+          };
+          const schedule = () => {
+            if (scheduled) return;
+            scheduled = true;
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(flush);
+            else setTimeout(flush, 16);
+          };
+          const capture = (event) => {
+            if (seenEvents.has(event)) return;
+            seenEvents.add(event);
+            if (window.__syncReplaying) return;
+            // 回放的 scroll 事件会在 eval 返回之后的队列任务里触发，且 isTrusted 仍为真。
+            // 在该事件落地前压住捕获，否则回放会作为访客操作回流。
+            if (event.type === 'scroll' && window.__syncReplayScrollUntil && Date.now() < window.__syncReplayScrollUntil) return;
+            // input / scroll 可能每帧多次：按目标+类型合并到下一帧只发最新状态，
+            // 避免连续滚动/输入把宿主队列和跟随页回放打满；离散事件会先冲刷待发项以保持顺序。
+            if (HIGH_FREQ.has(event.type)) {
+              let target = event.target;
+              if (event.type === 'scroll' && (target === document || target === window)) {
+                target = document.scrollingElement || document.documentElement;
+              }
+              if (!target) return;
+              if (!pending) pending = new Map();
+              let byType = pending.get(target);
+              if (!byType) { byType = new Map(); pending.set(target, byType); }
+              byType.set(event.type, event);
+              schedule();
+              return;
+            }
+            if (pending) flush();
+            const operation = captureOperation(event);
+            if (operation) post({ pageId: PAGE_ID, operation });
+          };
+          for (const type of TYPES) document.addEventListener(type, capture, true);
+          window.addEventListener('scroll', capture, true);
+        })();
+        """;
+    }
+
+    /// <summary>
+    /// 同步检查锚点：恰好匹配返回 {found:true}，多个匹配返回 AMBIGUOUS，零个返回 PENDING
+    /// （由宿主侧轮询直到预算用尽），选择器非法返回 INVALID_LOCATOR。
+    /// 不使用 await —— WebKitGTK 的 evaluate_javascript 对返回 Promise 的脚本报错。
+    /// </summary>
+    public static string ResolveScript(string anchorJson) => ResolveTemplate
+        .Replace(AnchorPlaceholder, anchorJson);
+
+    private const string AnchorPlaceholder = "__PEAPOD_ANCHOR__";
+
+    private const string ResolveTemplate = """
+        (() => {
+            const anchor = __PEAPOD_ANCHOR__;
+            let matches;
+            try { matches = document.querySelectorAll(anchor.selector); }
+            catch { return { errorCode: 'INVALID_LOCATOR' }; }
+            if (matches.length === 1) return { found: true };
+            if (matches.length > 1) return { errorCode: 'AMBIGUOUS' };
+            return { errorCode: 'PENDING' };
+          })();
+        """;
+
+    /// <summary>在唯一锚定元素上执行操作；置 window.__syncReplaying 使页面自己的捕获监听器忽略合成事件。</summary>
+    public static string ReplayScript(string operationJson) => ReplayTemplate
+        .Replace(OperationPlaceholder, operationJson);
+
+    private const string OperationPlaceholder = "__PEAPOD_OPERATION__";
+
+    private const string ReplayTemplate = """
+        (() => {
+            const operation = __PEAPOD_OPERATION__;
+            window.__syncReplaying = true;
+            try {
+              const matches = document.querySelectorAll(operation.anchor.selector);
+              if (matches.length !== 1) throw new Error(matches.length ? 'AMBIGUOUS' : 'NOT_FOUND');
+              const target = matches[0];
+              // 与捕获过滤器一致：宿主注入的操作（MCP）可能指向访客过滤器从未见过的
+              // 密码/文件输入，这里同样拒绝回放。
+              const tag = String(target.tagName || '').toLowerCase();
+              const inputType = String(target.type || '').toLowerCase();
+              if (tag === 'input' && (inputType === 'password' || inputType === 'file')) {
+                return { completed: false, errorCode: 'SENSITIVE' };
+              }
+              const dispatch = (type) => target.dispatchEvent(new Event(type, { bubbles: true }));
+              if (operation.type === 'click') {
+                target.click();
+              } else if (operation.type === 'input' || operation.type === 'change' || operation.type === 'select') {
+                if (typeof operation.checked === 'boolean') target.checked = operation.checked;
+                else if (Object.prototype.hasOwnProperty.call(operation, 'value')) target.value = operation.value;
+                dispatch('input');
+                dispatch('change');
+                if (operation.type === 'select') dispatch('select');
+              } else if (operation.type === 'scroll') {
+                // eval 之后滚动事件才会由 UA 在更晚的任务里派发，仍带 isTrusted（见捕获逻辑），
+                // 因此继续压住滚动捕获 500ms。
+                window.__syncReplayScrollUntil = Date.now() + 500;
+                target.scrollTo({
+                  left: typeof operation.scrollX === 'number' ? operation.scrollX : target.scrollLeft,
+                  top: typeof operation.scrollY === 'number' ? operation.scrollY : target.scrollTop,
+                  behavior: 'instant',
+                });
+              } else if (operation.type === 'submit') {
+                if (target.tagName && target.tagName.toLowerCase() === 'form' && typeof target.requestSubmit === 'function') {
+                  target.requestSubmit();
+                } else if (typeof target.click === 'function') {
+                  target.click();
+                }
+              }
+              return { completed: true };
+            } finally {
+              window.__syncReplaying = false;
+            }
+          })();
+        """;
+
+    /// <summary>
+    /// 轻量、按需的诊断收集器：有界环形缓冲保存 console、未捕获错误与网络活动，
+    /// 通过 window.__peapodDiag 读取。自带幂等守卫，重复注入不会二次包裹。
+    /// </summary>
+    public static string DiagPreload() => """
+        (() => {
+          try {
+            if (window.__peapodDiag) return;
+            const MAX = 200;
+            const diag = { console: [], network: [], errors: [] };
+            window.__peapodDiag = diag;
+            const now = () => Date.now();
+            const push = (arr, item) => { arr.push(item); if (arr.length > MAX) arr.shift(); };
+            const clip = (s) => String(s).slice(0, 2000);
+
+            for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
+              const orig = typeof console[level] === 'function' ? console[level].bind(console) : null;
+              if (!orig) continue;
+              console[level] = (...args) => {
+                try {
+                  const text = args.map((a) => {
+                    if (typeof a === 'string') return a;
+                    if (a instanceof Error || (a && typeof a.message === 'string' && typeof a.stack === 'string')) {
+                      return a.stack || String(a);
+                    }
+                    try { return JSON.stringify(a); } catch { return String(a); }
+                  }).join(' ');
+                  push(diag.console, { level, text: clip(text), ts: now() });
+                } catch {}
+                return orig(...args);
+              };
+            }
+
+            window.addEventListener('error', (e) => {
+              try { push(diag.errors, { message: clip(e.message || (e.error && e.error.message) || 'error'), source: e.filename || '', line: e.lineno || 0, ts: now() }); } catch {}
+            });
+            window.addEventListener('unhandledrejection', (e) => {
+              try { const r = e.reason; push(diag.errors, { message: clip(r && r.message ? r.message : r), rejection: true, ts: now() }); } catch {}
+            });
+
+            if (typeof window.fetch === 'function') {
+              const origFetch = window.fetch;
+              const fetchMeta = (args) => {
+                try {
+                  const req = args[0];
+                  const url = clip(typeof req === 'string' ? req : (req && (req.url || req.href)) || '');
+                  const method = String((args[1] && args[1].method) || (req && req.method) || 'GET');
+                  return { url, method };
+                } catch { return { url: '', method: 'GET' }; }
+              };
+              window.fetch = function (...args) {
+                const start = now();
+                let p;
+                try { p = origFetch.apply(this, args); }
+                catch (err) { const m = fetchMeta(args); push(diag.network, { method: m.method, url: m.url, status: 0, error: clip(err), ts: start }); throw err; }
+                const m = fetchMeta(args);
+                return p.then((resp) => {
+                  try { push(diag.network, { method: m.method, url: m.url, status: resp.status, ok: resp.ok, duration: now() - start, ts: start }); } catch {}
+                  return resp;
+                }, (err) => {
+                  try { push(diag.network, { method: m.method, url: m.url, status: 0, error: clip(err), duration: now() - start, ts: start }); } catch {}
+                  throw err;
+                });
+              };
+            }
+
+            if (typeof window.XMLHttpRequest === 'function') {
+              const proto = window.XMLHttpRequest.prototype;
+              const origOpen = proto.open;
+              const origSend = proto.send;
+              proto.open = function (method, url, ...rest) {
+                const ret = origOpen.call(this, method, url, ...rest);
+                try {
+                  this.__peapod = {
+                    method: typeof method === 'string' ? method : 'GET',
+                    url: typeof url === 'string' ? clip(url) : '',
+                    ts: now(),
+                  };
+                } catch {}
+                return ret;
+              };
+              proto.send = function (...args) {
+                const meta = this.__peapod;
+                if (meta) {
+                  this.addEventListener('loadend', () => {
+                    try { push(diag.network, { method: meta.method, url: meta.url, status: this.status || 0, ok: this.status >= 200 && this.status < 400, duration: now() - meta.ts, ts: meta.ts }); } catch {}
+                  }, { once: true });
+                }
+                return origSend.apply(this, args);
+              };
+            }
+
+            try {
+              if (typeof PerformanceObserver === 'function') {
+                const seen = new Set();
+                const po = new PerformanceObserver((list) => {
+                  for (const e of list.getEntries()) {
+                    try {
+                      if (e.initiatorType === 'fetch' || e.initiatorType === 'xmlhttprequest') continue;
+                      if (seen.has(e)) continue;
+                      if (seen.size > 1000) seen.clear();
+                      seen.add(e);
+                      push(diag.network, { method: 'GET', url: clip(e.name), status: e.responseStatus || 0, resource: e.initiatorType || '', duration: Math.round(e.duration), ts: now() });
+                    } catch {}
+                  }
+                });
+                po.observe({ type: 'resource', buffered: true });
+              }
+            } catch {}
+          } catch {}
+        })();
+        """;
+
+    /// <summary>一次 Eval 读出收集器 + 页面自身状态；navigation 条目给出主文档 HTTP 状态码。</summary>
+    public static string DiagScript() => """
+        (() => {
+            const d = window.__peapodDiag || { console: [], network: [], errors: [] };
+            let httpStatus = 0;
+            try {
+              const nav = performance.getEntriesByType('navigation')[0];
+              if (nav && typeof nav.responseStatus === 'number') httpStatus = nav.responseStatus;
+            } catch {}
+            let text = '';
+            try { text = ((document.body && document.body.innerText) || '').slice(0, 4000); } catch {}
+            return {
+              href: location.href,
+              title: document.title,
+              readyState: document.readyState,
+              httpStatus,
+              text,
+              console: d.console.slice(-100),
+              network: d.network.slice(-100),
+              errors: d.errors.slice(-50),
+            };
+          })();
+        """;
+
+    /// <summary>惰性路径：先安装收集器（幂等）再读取，外层 IIFE 只有一个完成值。</summary>
+    public static string DiagOnDemand() =>
+        "(() => {\n  " + DiagPreload() + "\n  return " + DiagScript() + "\n})();";
+}

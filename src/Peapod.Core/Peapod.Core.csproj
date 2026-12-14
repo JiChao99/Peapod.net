@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Peapod 与 UI/WebView 无关的核心逻辑：URL 策略、模板、UA、导航跟随、同步队列、录制/回放、i18n、MCP 协议。 -->
+  <PropertyGroup>
+    <RootNamespace>Peapod.Core</RootNamespace>
+    <AssemblyName>Peapod.Core</AssemblyName>
+  </PropertyGroup>
+</Project>

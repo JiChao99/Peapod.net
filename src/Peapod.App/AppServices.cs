@@ -1,0 +1,93 @@
+using AwA.Arc;
+using AwAUI;
+using AwAUI.Threading;
+using AwAUI.UI;
+using Peapod.Core;
+
+namespace Peapod;
+
+/// <summary>
+/// 应用服务集合：引擎、平台宿主工厂、MCP 端点与主窗口引用。
+/// 引擎与 UI 解耦，这里负责把 WebView 平台能力接进引擎。
+/// </summary>
+public sealed class AppServices : IDisposable
+{
+    public static AppServices? Instance { get; private set; }
+
+    public AppServices()
+    {
+        Engine = new PeapodEngine();
+        Engine.PageFactory = CreatePageAsync;
+        Engine.CaptureFn = CapturePageAsync;
+        _origins = new Dictionary<string, string>(StringComparer.Ordinal);
+        Mcp = McpServer.Start(Engine, msg => Console.Error.WriteLine(msg));
+        Instance = this;
+    }
+
+    /// <summary>UI 线程调度器：WebKitGTK 对象有线程亲和性，脚本求值/导航必须回到 UI 线程。</summary>
+    public static IDispatcher? UiDispatcher { get; set; }
+
+    public PeapodEngine Engine { get; }
+    public McpServer? Mcp { get; }
+    public Window? Window { get; set; }
+
+    private readonly Dictionary<string, string> _origins;
+
+    private async Task<IPageHost> CreatePageAsync(PageCreateRequest req)
+    {
+        var host = new WebViewPageHost(req,
+            onNavCompleted: (id, url, ok, err, status, platformError) => Engine.HandleNavigationCompleted(id, url, ok, err, status, platformError),
+            onDomReady: id => Engine.HandleDomReady(id),
+            onMessage: (id, origin, message) => OnGuestMessage(id, origin, message),
+            onNavStarted: (id, url, isRedirect) => Engine.HandleNavigationStarted(id, url, isRedirect))
+        {
+            InitialUri = Uri.TryCreate(req.Page.Url, UriKind.Absolute, out var initial) ? initial : null,
+        };
+        lock (_origins)
+        {
+            _origins[req.Page.Id] = req.Origin;
+        }
+        host.CaptureOverride = () => CapturePageAsync(req.Page);
+        return host;
+    }
+
+    /// <summary>访客页面通过 window.awaui.postMessage 上报的捕获操作。</summary>
+    private void OnGuestMessage(string pageId, string origin, string message)
+    {
+        string expected;
+        lock (_origins)
+        {
+            expected = _origins.GetValueOrDefault(pageId) ?? string.Empty;
+        }
+        CapturePayload? payload;
+        try
+        {
+            payload = System.Text.Json.JsonSerializer.Deserialize<CapturePayload>(message, Json.Options);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return;
+        }
+        if (payload is null || payload.Operation is null)
+        {
+            return;
+        }
+        Engine.CaptureFromGuest(payload.PageId ?? pageId, origin, expected, payload.Operation);
+    }
+
+    private Task<byte[]?> CapturePageAsync(PageRecord page) =>
+        PlatformCapture.CapturePageAsync(page);
+
+    public void Dispose()
+    {
+        Mcp?.Dispose();
+        Instance = null;
+    }
+}
+
+/// <summary>访客页面上报的载荷：{pageId, operation}。</summary>
+public sealed class CapturePayload
+{
+    public string? PageId { get; set; }
+    public Operation? Operation { get; set; }
+}

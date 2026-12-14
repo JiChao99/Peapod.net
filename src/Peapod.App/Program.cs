@@ -1,0 +1,98 @@
+using AwA.Arc;
+using Peapod;
+using AwAUI;
+using AwAUI.Desktop;
+using AwAUI.DevTools;
+using AwAUI.Diagnostics;
+using AwAUI.Platform;
+using AwAUI.UI;
+using AwAUI.WebView.Desktop;
+
+namespace Peapod
+{
+    /// <summary>
+    /// 进程入口。Windows 上必须用 [STAThread]：WebView2 的
+    /// CreateCoreWebView2Environment 要求调用线程是 STA，而 .NET 默认把主线程
+    /// 初始化成 MTA，会以 0x80010106（RPC_E_CHANGED_MODE）失败。
+    /// 顶层语句生成的 Main 无法附加该特性，因此这里显式声明。
+    /// </summary>
+    internal static class Program
+    {
+        [STAThread]
+        private static int Main(string[] args)
+        {
+            bool preferGpu = Array.IndexOf(args, "--software") < 0;
+            bool openDevTools = Array.IndexOf(args, "--devtools") >= 0;
+
+            using var services = new AppServices();
+
+            var builder = AwAppBuilder.Create()
+                .UsePlatformDetect()
+                .UseGpuRenderer(preferGpu)
+                .UseDefaultTextEngine()
+                .UseWebView();
+
+            // 按官方组合根约定：桌面 head 负责挂内嵌 DevTools（F12 开关；--devtools 启动即打开）。
+            // https://awaui.com/docs/getting-started（示例约定）+ rules.txt 规则 12
+            if (DiagnosticsFeature.IsEnabled)
+            {
+                builder.ConfigureHost((host, ctx) =>
+                {
+                    var panel = DevToolsPanel.Attach(host, ctx.Platform, ctx.Renderer, ctx.TextEngine);
+                    if (openDevTools)
+                    {
+                        panel.Open();
+                    }
+                });
+            }
+
+            return builder.RunApplication(new PeapodApplication(services) { OpenDevTools = openDevTools }, args);
+        }
+    }
+}
+
+namespace Peapod
+{
+    /// <summary>Peapod 应用入口：注册 Arc 组件库与主题，创建主窗口并接线 MCP/截图服务。</summary>
+    public sealed class PeapodApplication : Application
+    {
+        private readonly AppServices _services;
+
+        public PeapodApplication(AppServices services) => _services = services;
+
+        public bool OpenDevTools { get; set; }
+
+        public override void Initialize()
+        {
+            ArcControls.Register();
+            ArcTheme.Register();
+        }
+
+        public override void OnFrameworkInitializationCompleted()
+        {
+            var shell = new PeapodShell { Services = _services };
+
+            switch (Lifetime)
+            {
+                case DesktopApplicationLifetime desktop:
+                    var window = new Window(new WindowOptions
+                    {
+                        Title = "Peapod",
+                        Size = new Size(1440, 900),
+                        MinWidth = 1000,
+                        MinHeight = 640,
+                    })
+                    {
+                        Content = shell,
+                    };
+                    desktop.MainWindow = window;
+                    _services.Window = window;
+                    PlatformCapture.Window = window;
+                    break;
+                case SingleViewApplicationLifetime singleView:
+                    singleView.MainView = shell;
+                    break;
+            }
+        }
+    }
+}

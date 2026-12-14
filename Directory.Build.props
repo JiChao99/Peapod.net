@@ -1,0 +1,82 @@
+<Project>
+  <!--
+    Peapod (AwAUI 版) 仓库级 MSBuild 属性。
+    注意：vendor/ 下的 AwAUI 与 AwA.Arc 各有自己的 Directory.Build.props，MSBuild 从项目目录
+    向上查找时会先命中它们并停止，因此本文件不会污染框架源码的构建。
+  -->
+  <PropertyGroup>
+    <PeapodRoot>$(MSBuildThisFileDirectory)</PeapodRoot>
+    <AwAUIRoot>$(PeapodRoot)vendor/AwAUI/</AwAUIRoot>
+    <ArcRoot>$(PeapodRoot)vendor/AwA.Arc/</ArcRoot>
+
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>preview</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
+    <AnalysisLevel>latest</AnalysisLevel>
+    <IsPackable>false</IsPackable>
+    <Deterministic>true</Deterministic>
+    <!-- 与 AwAUI 桌面示例对齐：收敛 GC 提交堆水线，避免大内存宿主机上托管堆膨胀至存活对象的 3 倍。 -->
+    <GarbageCollectionAdaptationMode>1</GarbageCollectionAdaptationMode>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' != 'net10.0-browser'">
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
+
+  <!--
+    NativeAOT 发布开关：dotnet publish src/Peapod.App -c Release -r win-x64 -p:NativeAot=true -p:SizeOptimized=true
+    与 vendor/AwAUI/samples/Directory.Build.props 同一套写法：用自定义属性 NativeAot 映射到标准 PublishAot，
+    避免把 PublishAot 当命令行全局属性传给 vendor/ 里的分析器项目（netstandard2.0 会报 NETSDK1207）。
+  -->
+  <PropertyGroup Condition="'$(NativeAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+  </PropertyGroup>
+
+  <!--
+    裁剪 / 单文件发布开关（同样是自定义属性，避免把修剪相关属性当全局属性传给 vendor 里的分析器项目）：
+      dotnet publish src/Peapod.App -c Release -r win-x64 (self-contained) -p:PeapodTrim=true -p:PeapodSingleFile=true
+  -->
+  <PropertyGroup Condition="'$(PeapodTrim)' == 'true'">
+    <PublishTrimmed>true</PublishTrimmed>
+    <TrimMode Condition="'$(TrimMode)' == ''">partial</TrimMode>
+    <InvariantGlobalization Condition="'$(InvariantGlobalization)' == ''">true</InvariantGlobalization>
+    <InvariantTimezone Condition="'$(InvariantTimezone)' == ''">true</InvariantTimezone>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(PeapodSingleFile)' == 'true'">
+    <PublishSingleFile>true</PublishSingleFile>
+  </PropertyGroup>
+
+  <!-- 体积优先的 AOT 预设（与上游 samples 一致） -->
+  <PropertyGroup Condition="'$(NativeAot)' == 'true' and '$(SizeOptimized)' == 'true'">
+    <StripSymbols>true</StripSymbols>
+    <DebugType>None</DebugType>
+    <DebugSymbols>false</DebugSymbols>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <InvariantTimezone>true</InvariantTimezone>
+    <OptimizationPreference Condition="'$(OptimizationPreference)' == ''">Speed</OptimizationPreference>
+    <StackTraceSupport>false</StackTraceSupport>
+    <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    <IlcFoldIdenticalMethodBodies>all</IlcFoldIdenticalMethodBodies>
+    <IlcGenerateCompleteTypeMetadata>false</IlcGenerateCompleteTypeMetadata>
+    <EventSourceSupport>false</EventSourceSupport>
+    <MetricsSupport>false</MetricsSupport>
+    <StartupHookSupport>false</StartupHookSupport>
+  </PropertyGroup>
+
+  <!-- 与 AwAUI 0.2.15 的 SizeOptimized 预设对齐：裁掉可选子系统，减小 NativeAOT 体积。 -->
+  <ItemGroup Condition="'$(NativeAot)' == 'true' and '$(SizeOptimized)' == 'true'">
+    <RuntimeHostConfigurationOption Include="AwAUI.Diagnostics.Enabled" Value="false" Trim="true" />
+    <RuntimeHostConfigurationOption Include="AwAUI.UI.HotReload.Enabled" Value="false" Trim="true" />
+    <RuntimeHostConfigurationOption Include="AwAUI.UI.DesignMode.Enabled" Value="false" Trim="true" />
+    <RuntimeHostConfigurationOption Include="AwAUI.Render.AllowForcedSimdTier" Value="false" Trim="true" />
+    <RuntimeHostConfigurationOption Include="AwAUI.Rhi.Metal.RuntimeShaderCompilation.Enabled" Value="false" Trim="true" />
+  </ItemGroup>
+
+  <!-- net11.0 启用 Runtime Async 与原生类型特性（与 AwAUI samples 保持一致） -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net11.0'">
+    <Features>$(Features);runtime-async=on</Features>
+  </PropertyGroup>
+</Project>

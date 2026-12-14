@@ -1,0 +1,903 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Threading.Channels;
+
+namespace Peapod.Core;
+
+/// <summary>创建一页所需的全部信息（引擎 → 平台宿主工厂）。</summary>
+public sealed class PageCreateRequest
+{
+    public required PageRecord Page { get; init; }
+    public required StartRequest Request { get; init; }
+    /// <summary>该页的 origin，用于 IPC 白名单与可信来源校验。</summary>
+    public required string Origin { get; init; }
+    /// <summary>本任务是否共享存储（共享时所有页共用同一 profile）。</summary>
+    public required bool ShareStorage { get; init; }
+}
+
+/// <summary>
+/// 一页被测页面的宿主抽象。引擎只依赖这些能力，WebView / 无头后端都可实现，
+/// 因此同步、导航跟随、录制回放都能在没有 GUI 的情况下测试。
+/// </summary>
+public interface IPageHost : IDisposable
+{
+    void LoadUrl(string url);
+    void Reload();
+    /// <summary>在页面里执行脚本并返回其 JSON 结果；超时或解析失败返回 null。</summary>
+    Task<JsonElement?> EvalAsync(string script, TimeSpan timeout);
+    Task<byte[]?> CaptureAsync(CancellationToken ct);
+    /// <summary>清掉该页会话数据（Cookie、缓存等），停止任务时调用。</summary>
+    Task ClearSessionAsync();
+}
+
+/// <summary>截图超时：页面没有在渲染（窗口最小化/被遮挡）。</summary>
+public sealed class CaptureTimeoutException(TimeSpan timeout)
+    : TimeoutException(
+        $"screenshot timed out after {timeout.TotalSeconds:0.#}s: the page is not rendering " +
+        "(the Peapod window may be minimized or hidden, or this page is stacked behind the active one). " +
+        "Restore the Peapod window and retry, or make this page active first.");
+
+/// <summary>一页的运行期状态。除 Host 外的字段都由引擎在锁内维护。</summary>
+public sealed class PageRecord
+{
+    public string Id { get; init; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string Url { get; set; } = string.Empty;
+    /// <summary>变体前缀：普通模式是 origin，模板模式是渲染出的模板基址。</summary>
+    public string Base { get; set; } = string.Empty;
+    public double ResW { get; set; }
+    public double ResH { get; set; }
+    public IPageHost? Host;
+    /// <summary>loading | ready | error | closed | paused</summary>
+    public string Status { get; set; } = "loading";
+    public bool SyncOn { get; set; } = true;
+    public bool IsPrimary { get; set; }
+    public bool Closed { get; set; }
+    public SyncError? LastError;
+    public NavFailure? NavError;
+    /// <summary>本次加载尝试已失败；Linux WebKitGTK 在 load-failed 后仍会发 FINISHED，靠它避免误判成功。</summary>
+    public bool NavFailed;
+    public readonly Channel<Operation> Queue = Channel.CreateBounded<Operation>(
+        new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.Wait });
+    public readonly Channel<bool> NavSignal = Channel.CreateBounded<bool>(
+        new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
+    /// <summary>已入队“可能引发导航”的操作的时刻；导航跟随据此让该页自己导航。</summary>
+    public DateTime NavPendingAt;
+    public bool Replaying;
+    /// <summary>该页忙于回放时被跳过的最新跟随目的地，回放安全后调和。</summary>
+    public string PendingNav = string.Empty;
+    /// <summary>主页面最近一次已在导航开始时触发跟随的 URL（避免完成时重复跟随）。</summary>
+    public string FollowedAt = string.Empty;
+    /// <summary>宿主侧最近一次导航的 HTTP 状态码（页内 responseStatus 不可用时兜底）。</summary>
+    public int HttpStatus;
+    public CaptureFlight? Capture;
+}
+
+/// <summary>一次进行中的截图：并发调用合并到同一个 flight 上。</summary>
+public sealed class CaptureFlight
+{
+    public readonly TaskCompletionSource<(byte[]? Png, Exception? Err)> Result =
+        new(TaskCreationOptions.RunContinuationsAsynchronously);
+}
+
+/// <summary>
+/// 任务状态机：多页创建、主页面操作广播、导航跟随、同步回放、录制与回放、批量截图。
+/// 对应 Go 版 app.go + synchronizer.go + follow.go + navstatus.go + replay.go。
+/// mu 保护任务/页面字段；设置表单字段只由 UI 线程写。
+/// </summary>
+public sealed partial class PeapodEngine
+{
+    /// <summary>导航跟随宽限：入队的操作仍可能让跟随页自己导航，此期间跳过该页的跟随加载。</summary>
+    public static readonly TimeSpan NavFollowGrace = TimeSpan.FromSeconds(2);
+    /// <summary>导航屏障最多等待跟随页提交目标导航的时间。</summary>
+    public static readonly TimeSpan NavBarrierTimeout = TimeSpan.FromSeconds(8);
+    /// <summary>锚点解析预算。</summary>
+    public static readonly TimeSpan ResolveTimeout = TimeSpan.FromSeconds(12);
+    /// <summary>回放脚本执行预算。</summary>
+    public static readonly TimeSpan ReplayEvalTimeout = TimeSpan.FromSeconds(5);
+    /// <summary>单页截图默认预算。</summary>
+    public static readonly TimeSpan CaptureTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly object _mu = new();
+
+    internal string _status = "idle";
+    internal string _taskId = string.Empty;
+    internal string _message = string.Empty;
+    internal string _notice = string.Empty;
+    internal readonly Dictionary<string, PageRecord> _pages = [];
+    internal readonly List<string> _order = [];
+    internal string _activeId = string.Empty;
+    internal string _primaryId = string.Empty;
+    private CancellationTokenSource? _startCts;
+    private int _seq;
+    private string _taskViewMode = string.Empty;
+
+    internal Recorder? _rec;
+    internal ReplayRun? _replay;
+
+    private string _lang = I18n.DefaultLang;
+    private string _langPublished = I18n.DefaultLang;
+    /// <summary>最近一次成功建页用的请求，供 session.json 使用。</summary>
+    private StartRequest? _lastRequest;
+
+    // ---- 设置表单字段：只由 UI 线程写 ----
+    public List<PageConfig> Configs { get; } = [];
+    public int ConfigSeq { get; private set; }
+    public string Template { get; set; } = string.Empty;
+    public string ViewMode { get; set; } = "desktop";
+    public string LastViewMode { get; set; } = "desktop";
+    public double ResW { get; set; } = 1280;
+    public double ResH { get; set; } = 800;
+    public string UaPreset { get; set; } = UserAgents.Default;
+    public string UaCustom { get; set; } = string.Empty;
+    public bool ShareStorage { get; set; }
+    public bool Record { get; set; }
+    public string ThemeMode { get; set; } = "system";
+    public string ScalePct { get; set; } = "100";
+    public string ShotName { get; set; } = string.Empty;
+
+    /// <summary>页面宿主工厂：由平台层注入（WebView / 无头）。</summary>
+    public Func<PageCreateRequest, Task<IPageHost>>? PageFactory { get; set; }
+
+    /// <summary>单页截图实现：由平台层注入；返回 PNG 字节。</summary>
+    public Func<PageRecord, Task<byte[]?>>? CaptureFn { get; set; }
+
+    /// <summary>状态变化通知（面板重绘）。任意线程可触发。</summary>
+    public event Action? Changed;
+
+    public PeapodEngine()
+    {
+        for (var i = 0; i < 3; i++)
+        {
+            AddPage();
+        }
+    }
+
+    // ---------------------------------------------------------------- 语言与通知
+
+    public void SetLang(string lang)
+    {
+        if (Array.IndexOf(I18n.Languages, lang) < 0)
+        {
+            return;
+        }
+        lock (_mu)
+        {
+            _lang = lang;
+            _langPublished = lang;
+        }
+    }
+
+    public string CurrentLang
+    {
+        get
+        {
+            lock (_mu)
+            {
+                return _langPublished.Length > 0 ? _langPublished : I18n.DefaultLang;
+            }
+        }
+    }
+
+    public string Tr(string key, params object?[] args) => I18n.Tr(CurrentLang, key, args);
+
+    public string TrLang(string lang, string key, params object?[] args) => I18n.Tr(lang, key, args);
+
+    private void PushState() => Changed?.Invoke();
+
+    public void SetNotice(string msg)
+    {
+        lock (_mu)
+        {
+            _notice = msg;
+        }
+        PushState();
+    }
+
+    // ---------------------------------------------------------------- 设置表单
+
+    /// <summary>追加一行设置，最多十页。</summary>
+    public void AddPage()
+    {
+        lock (_mu)
+        {
+            if (Configs.Count >= 10)
+            {
+                return;
+            }
+            ConfigSeq++;
+            Configs.Add(new PageConfig
+            {
+                Id = "c" + ConfigSeq.ToString(CultureInfo.InvariantCulture),
+                ResW = ResW,
+                ResH = ResH,
+            });
+        }
+    }
+
+    /// <summary>删除一行设置：至少保留两行，且不删主页面。</summary>
+    public void RemovePage(string id)
+    {
+        lock (_mu)
+        {
+            if (Configs.Count <= 2)
+            {
+                return;
+            }
+            var idx = Configs.FindIndex(c => c.Id == id);
+            if (idx > 0)
+            {
+                Configs.RemoveAt(idx);
+            }
+        }
+    }
+
+    private string CfgName(PageConfig cfg, int i)
+    {
+        if (!string.IsNullOrWhiteSpace(cfg.Name))
+        {
+            return cfg.Name.Trim();
+        }
+        return i == 0 ? Tr("ui.page.primary") : Tr("ui.page.n", i + 1);
+    }
+
+    /// <summary>分辨率夹到 200–3840，未设置时回落到预设值。</summary>
+    public static double ClampRes(double v, double fallback)
+    {
+        if (v <= 0)
+        {
+            v = fallback;
+        }
+        return Math.Min(Math.Max(v, 200), 3840);
+    }
+
+    /// <summary>
+    /// 解析设置表单。普通模式要求主页面 URL，非主页面留空继承主页面；
+    /// 模板模式用共享模板 + 各页变量渲染变体基址，URL 字段变成追加到基址的可选路径。
+    /// </summary>
+    public (StartRequest Req, string? Error) BuildRequest()
+    {
+        lock (_mu)
+        {
+            return BuildRequestLocked();
+        }
+    }
+
+    private (StartRequest Req, string? Error) BuildRequestLocked()
+    {
+        if (Configs.Count < 2 || Configs.Count > 10)
+        {
+            return (new StartRequest(), Tr("err.pageCount"));
+        }
+        var tmpl = Template.Trim();
+        var primaryUrl = string.Empty;
+        if (tmpl.Length == 0)
+        {
+            primaryUrl = Configs[0].Url.Trim();
+            var err = Urls.Validate(primaryUrl, CurrentLang);
+            if (err is not null)
+            {
+                return (new StartRequest(), Tr("err.primaryURL", err));
+            }
+        }
+        var pages = new List<ResolvedPage>(Configs.Count);
+        for (var i = 0; i < Configs.Count; i++)
+        {
+            var cfg = Configs[i];
+            string raw, bas;
+            if (tmpl.Length == 0)
+            {
+                raw = cfg.Url.Trim();
+                if (i > 0 && raw.Length == 0)
+                {
+                    raw = primaryUrl;
+                }
+                var err = Urls.Validate(raw, CurrentLang);
+                if (err is not null)
+                {
+                    return (new StartRequest(), Tr("err.pageURL", CfgName(cfg, i), err));
+                }
+                bas = Urls.OriginOf(raw);
+            }
+            else
+            {
+                var (vars, bad) = Core.Template.ParseVars(cfg.Vars);
+                if (bad.Length > 0)
+                {
+                    return (new StartRequest(), Tr("err.vars", CfgName(cfg, i), bad));
+                }
+                var (b, missing) = Core.Template.Render(tmpl, vars);
+                if (missing.Count > 0)
+                {
+                    return (new StartRequest(), Tr("err.template", CfgName(cfg, i), string.Join(", ", missing)));
+                }
+                var err = Urls.Validate(b, CurrentLang);
+                if (err is not null)
+                {
+                    return (new StartRequest(), Tr("err.pageURL", CfgName(cfg, i), err));
+                }
+                var (clean, ok) = Core.Template.CleanBase(b);
+                if (!ok)
+                {
+                    return (new StartRequest(), Tr("err.templateBase", CfgName(cfg, i)));
+                }
+                bas = clean;
+                var path = cfg.Url.Trim();
+                if (path.Length == 0)
+                {
+                    path = "/";
+                }
+                if (!path.StartsWith('/'))
+                {
+                    path = "/" + path;
+                }
+                raw = bas + path;
+                err = Urls.Validate(raw, CurrentLang);
+                if (err is not null)
+                {
+                    return (new StartRequest(), Tr("err.pageURL", CfgName(cfg, i), err));
+                }
+            }
+            pages.Add(new ResolvedPage(CfgName(cfg, i), raw, bas, ClampRes(cfg.ResW, ResW), ClampRes(cfg.ResH, ResH)));
+        }
+        var req = new StartRequest
+        {
+            Pages = pages,
+            ShareStorage = ShareStorage,
+            ViewMode = ViewMode,
+            UserAgent = UserAgents.Resolve(UaPreset, UaCustom, ViewMode),
+            Record = Record,
+        };
+        return (req, null);
+    }
+
+    /// <summary>面板里的模板实时预览。</summary>
+    public string TemplatePreview(PageConfig cfg) => Core.Template.Preview(Template, cfg.Vars, cfg.Url);
+
+    // ---------------------------------------------------------------- 任务生命周期
+
+    public string Status
+    {
+        get
+        {
+            lock (_mu)
+            {
+                return _status;
+            }
+        }
+    }
+
+    /// <summary>校验表单后进入倒计时，再创建页面。</summary>
+    public void StartTask()
+    {
+        var (req, err) = BuildRequest();
+        if (err is not null)
+        {
+            SetNotice(err);
+            return;
+        }
+        var launchErr = Launch(req);
+        if (launchErr is not null)
+        {
+            SetNotice(launchErr);
+        }
+    }
+
+    /// <summary>开始一个已解析的请求：标记 starting 并倒计时后建页。面板与 MCP 共用。</summary>
+    public string? Launch(StartRequest req)
+    {
+        CancellationToken token;
+        string taskId;
+        string lang;
+        lock (_mu)
+        {
+            if (_status == "cleanup-error")
+            {
+                return Tr("err.cleanupBlocked");
+            }
+            if (_status != "idle")
+            {
+                return Tr("err.notIdle");
+            }
+            _seq++;
+            taskId = "task-" + _seq.ToString(CultureInfo.InvariantCulture);
+            _taskId = taskId;
+            _status = "starting";
+            _message = string.Empty;
+            _notice = string.Empty;
+            _startCts = new CancellationTokenSource();
+            token = _startCts.Token;
+            lang = CurrentLang;
+        }
+        PushState();
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await Task.Delay(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                lock (_mu)
+                {
+                    if (_taskId == taskId && _status == "starting")
+                    {
+                        _status = "idle";
+                    }
+                }
+                PushState();
+                return;
+            }
+            await CreatePagesAsync(taskId, req, lang).ConfigureAwait(false);
+        });
+        return null;
+    }
+
+    /// <summary>取消尚在倒计时、尚未创建任何页面的启动。</summary>
+    public void CancelStart()
+    {
+        lock (_mu)
+        {
+            if (_status == "starting" && _startCts is not null)
+            {
+                _startCts.Cancel();
+                _startCts = null;
+            }
+        }
+        PushState();
+    }
+
+    /// <summary>
+    /// 停止任务：销毁每个页面并清空其会话数据。cleanup-error 状态被拒绝——
+    /// 清理已清空 _pages，重跑会把状态重置成 idle 却没有重试失败的擦除。
+    /// </summary>
+    public string? StopTask()
+    {
+        List<PageRecord> pages;
+        lock (_mu)
+        {
+            if (_status == "cleanup-error")
+            {
+                return Tr("err.cleanupBlocked");
+            }
+            if (_status is "idle" or "stopping")
+            {
+                return null;
+            }
+            if (_status == "starting" && _startCts is not null)
+            {
+                _startCts.Cancel();
+                _startCts = null;
+            }
+            _status = "stopping";
+            pages = [];
+            foreach (var id in _order)
+            {
+                if (_pages.TryGetValue(id, out var p))
+                {
+                    pages.Add(p);
+                }
+            }
+        }
+        PushState();
+        var lang = CurrentLang;
+        _ = Task.Run(() => CleanupAsync(pages, lang));
+        return null;
+    }
+
+    /// <summary>切换舞台显示的页面。</summary>
+    public void SetActive(string id)
+    {
+        lock (_mu)
+        {
+            if (_pages.TryGetValue(id, out var p) && !p.Closed)
+            {
+                _activeId = id;
+            }
+        }
+        PushState();
+    }
+
+    /// <summary>
+    /// 重载一页并清除其暂停状态。运行中的跟随页会回到主页面当前 URL 映射到自己变体的地址，
+    /// 一次点击即可修复失步的页面。
+    /// </summary>
+    public void ReloadPage(string id)
+    {
+        IPageHost? host;
+        string resync = string.Empty;
+        lock (_mu)
+        {
+            host = null;
+            if (!_pages.TryGetValue(id, out var p) || p.Closed)
+            {
+                PushState();
+                return;
+            }
+            ResetNavLocked(p);
+            // 显式重载/修复会覆盖任何待处理的跟随目的地，否则导航处理器会把修复撤销。
+            p.PendingNav = string.Empty;
+            p.NavPendingAt = default;
+            host = p.Host;
+            if (_status == "running" && !p.IsPrimary &&
+                _pages.TryGetValue(_primaryId, out var primary) && !primary.Closed)
+            {
+                resync = NavFollow.MapNavigation(primary.Base, p.Base, primary.Url);
+            }
+        }
+        if (host is not null)
+        {
+            if (resync.Length > 0)
+            {
+                host.LoadUrl(resync);
+            }
+            else
+            {
+                host.Reload();
+            }
+        }
+        PushState();
+    }
+
+    /// <summary>在一页上加载 URL（默认主页面）；主页面移动后跟随页经导航跟随跟进。</summary>
+    public string? NavigatePage(string id, string url)
+    {
+        var err = Urls.Validate(url, CurrentLang);
+        if (err is not null)
+        {
+            return err;
+        }
+        IPageHost? host;
+        lock (_mu)
+        {
+            if (id.Length == 0)
+            {
+                id = _primaryId;
+            }
+            host = null;
+            if (!_pages.TryGetValue(id, out var p) || p.Closed)
+            {
+                return Tr("err.noPages");
+            }
+            // 仅片段移动不重载文档、部分平台也不发新文档回调，因此保留页面当前状态，
+            // 否则状态会卡在 loading。
+            if (!NavErrors.SameDocumentUrl(p.Url, url))
+            {
+                ResetNavLocked(p);
+            }
+            // 显式导航与 reloadPage 一样覆盖待处理的跟随目的地。
+            p.PendingNav = string.Empty;
+            p.NavPendingAt = default;
+            host = p.Host;
+        }
+        if (host is null)
+        {
+            return "unknown page \"" + id + "\"";
+        }
+        host.LoadUrl(url);
+        return null;
+    }
+
+    /// <summary>打开一个跟随页的同步开关。</summary>
+    public string? SetSync(string id, bool on)
+    {
+        lock (_mu)
+        {
+            if (!_pages.TryGetValue(id, out var p) || p.Closed)
+            {
+                return "unknown page \"" + id + "\"";
+            }
+            p.SyncOn = on;
+        }
+        PushState();
+        return null;
+    }
+
+    // ---------------------------------------------------------------- 建页与清理
+
+    private async Task CreatePagesAsync(string taskId, StartRequest req, string lang)
+    {
+        IPageHost? shared = null;
+        if (req.ShareStorage && PageFactory is not null)
+        {
+            shared = await PageFactory.Invoke(new PageCreateRequest
+            {
+                Page = new PageRecord { Id = "shared" },
+                Request = req,
+                Origin = string.Empty,
+                ShareStorage = true,
+            }).ConfigureAwait(false);
+        }
+
+        for (var i = 0; i < req.Pages.Count; i++)
+        {
+            lock (_mu)
+            {
+                if (_taskId != taskId || _status != "starting")
+                {
+                    shared?.Dispose();
+                    return;
+                }
+            }
+            var rp = req.Pages[i];
+            var id = "p" + (i + 1).ToString(CultureInfo.InvariantCulture);
+            var page = new PageRecord
+            {
+                Id = id,
+                Name = rp.Name,
+                Url = rp.Url,
+                Base = rp.Base,
+                ResW = rp.ResW,
+                ResH = rp.ResH,
+                Status = "loading",
+                SyncOn = true,
+                IsPrimary = i == 0,
+            };
+
+            IPageHost? host = null;
+            try
+            {
+                if (PageFactory is not null)
+                {
+                    host = await PageFactory.Invoke(new PageCreateRequest
+                    {
+                        Page = page,
+                        Request = req,
+                        Origin = Urls.OriginOf(rp.Url),
+                        ShareStorage = req.ShareStorage,
+                    }).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                lock (_mu)
+                {
+                    _message = TrLang(lang, "err.createPage", rp.Name, ex.Message);
+                }
+                continue;
+            }
+            if (host is null)
+            {
+                lock (_mu)
+                {
+                    _message = TrLang(lang, "err.createPage", rp.Name, "no page host");
+                }
+                continue;
+            }
+            page.Host = host;
+            page.Url = rp.Url;
+
+            lock (_mu)
+            {
+                if (_taskId != taskId || _status != "starting")
+                {
+                    host.Dispose();
+                    shared?.Dispose();
+                    return;
+                }
+                _pages[id] = page;
+                _order.Add(id);
+                if (i == 0)
+                {
+                    _primaryId = id;
+                }
+            }
+            _ = ReplayWorkerAsync(page);
+        }
+        shared?.Dispose();
+
+        // 录制器在仍处于 starting 时挂上：状态一变 running 操作就会派发，不会掉进录制空窗。
+        if (req.Record)
+        {
+            StartRecording(taskId, req, lang);
+        }
+        lock (_mu)
+        {
+            if (_taskId != taskId || _status != "starting")
+            {
+                if (_rec is not null && _rec.TaskId == taskId)
+                {
+                    StopRecordingLocked();
+                }
+                return;
+            }
+            _status = "running";
+            _activeId = _primaryId;
+            _taskViewMode = req.ViewMode;
+            _lastRequest = req;
+        }
+        PushState();
+    }
+
+    /// <summary>清掉每页会话数据并销毁宿主；失败时任务停在 cleanup-error，阻止新任务。</summary>
+    private async Task CleanupAsync(List<PageRecord> pages, string lang)
+    {
+        var failed = false;
+        foreach (var p in pages)
+        {
+            lock (_mu)
+            {
+                if (!p.Closed)
+                {
+                    p.Closed = true;
+                    p.Queue.Writer.TryComplete();
+                }
+            }
+            if (p.Host is not null)
+            {
+                try
+                {
+                    await p.Host.ClearSessionAsync().ConfigureAwait(false);
+                }
+                catch
+                {
+                    failed = true;
+                }
+                try
+                {
+                    p.Host.Dispose();
+                }
+                catch
+                {
+                    failed = true;
+                }
+            }
+        }
+        lock (_mu)
+        {
+            StopRecordingLocked();
+            if (_replay is { Active: true })
+            {
+                _replay.Quit.Cancel();
+            }
+            _replay = null;
+            _pages.Clear();
+            _order.Clear();
+            _activeId = string.Empty;
+            _primaryId = string.Empty;
+            _startCts = null;
+            _taskViewMode = string.Empty;
+            if (failed)
+            {
+                _status = "cleanup-error";
+                _message = TrLang(lang, "err.cleanupFailed");
+            }
+            else
+            {
+                _status = "idle";
+                _message = string.Empty;
+            }
+        }
+        PushState();
+    }
+
+    // ---------------------------------------------------------------- 快照
+
+    public AppState Snapshot() => SnapshotWithPages().State;
+
+    /// <summary>
+    /// 一次持锁同时取得 UI 用的只读状态与页面宿主列表，避免一次界面刷新里
+    /// 分别调用 Snapshot()/PagesSnapshot() 带来的重复加锁和两次分配。
+    /// </summary>
+    public (AppState State, List<PageRecord> Pages) SnapshotWithPages()
+    {
+        lock (_mu)
+        {
+            var st = new AppState
+            {
+                Status = _status,
+                ActiveId = _activeId,
+                Message = _message,
+                Notice = _notice,
+                Pages = new List<PageState>(_order.Count),
+                Errors = [],
+            };
+            var pages = new List<PageRecord>(_order.Count);
+            foreach (var id in _order)
+            {
+                if (!_pages.TryGetValue(id, out var p))
+                {
+                    continue;
+                }
+                pages.Add(p);
+                st.Pages.Add(new PageState(p.Id, p.Name, p.Url, p.Status, p.SyncOn, p.IsPrimary, p.LastError, p.NavError));
+                if (p.LastError is not null)
+                {
+                    st.Errors.Add(p.LastError);
+                }
+            }
+            if (_rec is not null)
+            {
+                st.Recording = true;
+                st.RecordSteps = _rec.Seq;
+                st.RecordDir = _rec.Dir;
+            }
+            if (_replay is not null)
+            {
+                st.Replay = new ReplayState(_replay.Active, _replay.Done, _replay.Total, _replay.Skipped,
+                    _replay.Err.Length > 0 ? _replay.Err : null);
+            }
+            return (st, pages);
+        }
+    }
+
+    /// <summary>运行中页面的快照，供面板渲染（含宿主引用）。</summary>
+    public List<PageRecord> PagesSnapshot() => SnapshotWithPages().Pages;
+
+    /// <summary>任务实际使用的视图模式（MCP 启动的任务也按它布局）。</summary>
+    public string TaskViewMode
+    {
+        get
+        {
+            lock (_mu)
+            {
+                return _taskViewMode;
+            }
+        }
+    }
+
+    public string PrimaryUrl
+    {
+        get
+        {
+            lock (_mu)
+            {
+                return _pages.TryGetValue(_primaryId, out var p) ? p.Url : string.Empty;
+            }
+        }
+    }
+
+    /// <summary>给录制器用的页面快照（截图目标）。</summary>
+    public List<(string Name, PageRecord Page)> ShotTargets(string taskId)
+    {
+        lock (_mu)
+        {
+            var outList = new List<(string, PageRecord)>();
+            if (_taskId != taskId || _status != "running")
+            {
+                return outList;
+            }
+            foreach (var id in _order)
+            {
+                if (_pages.TryGetValue(id, out var p) && !p.Closed)
+                {
+                    outList.Add((p.Name, p));
+                }
+            }
+            return outList;
+        }
+    }
+
+    /// <summary>录制会话的 session.json 内容（用启动时的真实设置，让证据自洽）。</summary>
+    public object BuildRecordingSession()
+    {
+        lock (_mu)
+        {
+            var req = _lastRequest ?? new StartRequest();
+            var pageList = _order.Select(id =>
+            {
+                var p = _pages[id];
+                return new
+                {
+                    id = p.Id,
+                    name = p.Name,
+                    url = p.Url,
+                    @base = p.Base,
+                    resW = p.ResW,
+                    resH = p.ResH,
+                    isPrimary = p.IsPrimary,
+                };
+            }).ToList();
+            return new
+            {
+                taskId = _taskId,
+                startedAt = DateTime.UtcNow.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture),
+                viewMode = req.ViewMode,
+                userAgent = req.UserAgent,
+                shareStorage = req.ShareStorage,
+                diagnostics = req.Diagnostics,
+                pages = pageList,
+            };
+        }
+    }
+}
