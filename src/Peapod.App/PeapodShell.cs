@@ -58,7 +58,8 @@ public sealed partial class PeapodShell : Component
             return;
         }
         ArcTheme.Attach(root);
-        ArcTheme.Apply(t => t.Dark(EffectiveDark));
+        // 桌面工具型界面使用 Compact 密度（28/34/40px），比默认 Comfortable 更接近 MyGo 版的紧凑观感。
+        ArcTheme.Apply(t => t.Dark(EffectiveDark).Compact());
     }
 
     private void OnSystemAppearanceChanged(bool prefersDark)
@@ -160,6 +161,7 @@ public sealed partial class PeapodShell : Component
             Pages = pages,
             Lang = lang,
             OnSelect = engine.SetActive,
+            OnToggleRecordings = () => _showRecordings.Value = !_showRecordings.Value,
         };
 
         var body = new Div
@@ -211,7 +213,7 @@ public sealed partial class PeapodShell : Component
 
         return new Div
         {
-            Style = "width:100%;height:100%;display:flex;flex-direction:column;background-color:var(--arc-background, #ff00ff);color:var(--arc-foreground, #111827);",
+            Style = $"width:100%;height:100%;display:flex;flex-direction:column;background-color:var(--arc-background, #141414);color:var(--arc-foreground, #f2f2f2);{Ui.ScrollbarStyle}",
             Children =
             [
                 new TopBar
@@ -219,6 +221,7 @@ public sealed partial class PeapodShell : Component
                     State = state,
                     Lang = lang,
                     Theme = _themeMode.Value,
+                    McpUrl = services.Mcp?.Url,
                     OnLangChange = v =>
                     {
                         _lang.Value = v;

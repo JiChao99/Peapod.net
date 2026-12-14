@@ -1,5 +1,6 @@
-using Button = AwA.Arc.Button;
-using Input = AwA.Arc.Input;
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using AwA.Arc;
 using AwAUI.UI;
 using AwAUI.WebView;
@@ -8,17 +9,16 @@ using Peapod.Core;
 namespace Peapod;
 
 /// <summary>
-/// 右侧舞台：运行中的页面卡片（桌面模式叠放、移动模式并排），每张卡片带状态徽标、
-/// 同步开关、重载与错误信息，并挂载各自的 WebView。
+/// 右侧舞台：运行中页面卡片（桌面模式叠放、移动模式并排）及顶部状态/工具栏。
 /// </summary>
 public sealed partial class Stage : Component
 {
     public PeapodEngine Engine { get; set; } = new();
     public AppState State { get; set; } = new();
-    /// <summary>由外壳在同一次持锁快照里一并传入，避免 Stage 再单独加锁取样。</summary>
     public List<PageRecord> Pages { get; set; } = [];
     public string Lang { get; set; } = "zh";
     public Action<string>? OnSelect { get; set; }
+    public Action? OnToggleRecordings { get; set; }
 
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
 
@@ -29,15 +29,22 @@ public sealed partial class Stage : Component
         {
             return new Div
             {
-                Style = "flex:1;min-width:0;min-height:0;width:100%;max-width:100%;overflow:hidden;display:flex;align-items:center;justify-content:center;",
+                Style = "flex:1;min-width:0;min-height:0;width:100%;max-width:100%;overflow:hidden;display:flex;align-items:center;justify-content:center;background-color:var(--arc-background);",
                 Children =
                 [
-                    new EmptyState
+                    new Div
                     {
-                        Title = Tr("ui.noSelection"),
-                        Description = State.Status == "cleanup-error" && State.Message.Length > 0
-                            ? State.Message
-                            : Tr("ui.stage.empty"),
+                        Style = "display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--arc-text-muted);padding:24px;text-align:center;",
+                        Children =
+                        [
+                            new Icon(ArcIcons.Globe) { Size = "44px" },
+                            new Text(State.Status == "cleanup-error" && State.Message.Length > 0
+                                ? State.Message
+                                : Tr("ui.stage.empty"))
+                            {
+                                Style = "font-size:13px;line-height:1.5;max-width:420px;",
+                            },
+                        ],
                     },
                 ],
             };
@@ -60,15 +67,11 @@ public sealed partial class Stage : Component
 
             children.Add(new Div
             {
-                // Key 让协调器按页复用节点，避免每次引擎状态刷新都卸载/重挂原生 WebView。
                 Key = page.Id,
                 Style = wrapperStyle,
                 Children =
                 [
                     CardHeader(page, isActive, mobile),
-                    // 原生 WebView 的定位靠 element 盒：移动模式下网格行高是自动的，
-                    // 直接 flex:1 会拿到不确定高度（原生视图被摆成 0 高、页面空白）。
-                    // 用一个确定高度的定位容器包住，与桌面模式的 position:absolute 写法一致。
                     new Div
                     {
                         Style = mobile
@@ -94,14 +97,58 @@ public sealed partial class Stage : Component
             });
         }
 
+        var readyCount = pages.Count(p => p.Status == "ready");
+        var allReady = readyCount == pages.Count && pages.Count > 0;
+        var header = new Div
+        {
+            Style = "flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;border-bottom:1px solid var(--arc-border);background-color:var(--arc-surface);",
+            Children =
+            [
+                new Text(mobile ? Tr("ui.mobile.title", pages.Count) : Tr("ui.desktop.title"))
+                {
+                    Style = "font-size:13px;font-weight:600;color:var(--arc-foreground);",
+                },
+                new Div
+                {
+                    Style = "display:flex;align-items:center;gap:6px;",
+                    Children =
+                    [
+                        new Badge
+                        {
+                            Variant = allReady ? BadgeVariant.Success : BadgeVariant.Warning,
+                            ShowDot = true,
+                            Children = [new Text(Tr("ui.stage.ready", readyCount, pages.Count))],
+                        },
+                        Ui.IconButton(
+                            ArcIcons.Camera,
+                            Tr("ui.shot.button"),
+                            _ => Engine.ScreenshotAll(),
+                            disabled: State.Status != "running"),
+                        Ui.IconButton(
+                            ArcIcons.Database,
+                            Tr("ui.rec.toggle"),
+                            _ => OnToggleRecordings?.Invoke()),
+                    ],
+                },
+            ],
+        };
+
         var containerStyle = mobile
-            ? "flex:1;min-width:0;max-width:100%;min-height:0;overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:12px;align-content:start;"
+            ? "flex:1;min-width:0;max-width:100%;min-height:0;overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));grid-auto-rows:minmax(360px,1fr);gap:12px;align-content:stretch;"
             : "flex:1;min-width:0;max-width:100%;min-height:0;position:relative;overflow:hidden;padding:12px;";
 
         return new Div
         {
-            Style = containerStyle,
-            Children = children,
+            Style = "flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background-color:var(--arc-background);",
+            Children =
+            [
+                header,
+                new Div
+                {
+                    Style = containerStyle,
+                    Children = children,
+                },
+            ],
         };
     }
 
@@ -118,9 +165,10 @@ public sealed partial class Stage : Component
 
         var titleRow = new Div
         {
-            Style = "display:flex;align-items:center;gap:8px;min-width:0;",
+            Style = "display:flex;align-items:center;gap:7px;min-width:0;",
             Children =
             [
+                new Icon(page.IsPrimary ? ArcIcons.House : ArcIcons.Globe) { Size = "14px" },
                 new Text(page.Name) { Style = "font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
                 page.IsPrimary
                     ? new Badge { Variant = BadgeVariant.Accent, Children = [new Text(Tr("ui.primaryTag"))] }
@@ -135,7 +183,7 @@ public sealed partial class Stage : Component
 
         var actions = new Div
         {
-            Style = "display:flex;align-items:center;gap:8px;flex:0 0 auto;",
+            Style = "display:flex;align-items:center;gap:4px;flex:0 0 auto;",
             Children =
             [
                 page.IsPrimary
@@ -146,23 +194,19 @@ public sealed partial class Stage : Component
                         Label = Tr("ui.sync"),
                         CheckedChanged = v => Engine.SetSync(page.Id, v),
                     },
-                new Button
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => Engine.ReloadPage(page.Id),
-                    Children = [new Text(Tr("ui.reload"))],
-                },
+                Ui.IconButton(
+                    ArcIcons.RefreshCw,
+                    Tr("ui.reload"),
+                    _ => Engine.ReloadPage(page.Id)),
             ],
         };
 
-        var header = new Div
+        return new Div
         {
-            Style = "display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;background-color:var(--arc-surface);cursor:pointer;",
+            Style = "display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;background-color:var(--arc-surface);cursor:pointer;",
             OnClick = _ => OnSelect?.Invoke(page.Id),
             Children = [titleRow, actions],
         };
-        return header;
     }
 
     private static Node ErrorRow(SyncError error) => new Div

@@ -81,6 +81,8 @@ namespace Peapod
                         Size = new Size(1440, 900),
                         MinWidth = 1000,
                         MinHeight = 640,
+                        // 用 Arc TitleBar 自绘顶栏，和 Go + MyGo 的深色一体化标题栏保持一致。
+                        Decorations = WindowDecorations.None,
                     })
                     {
                         Content = shell,

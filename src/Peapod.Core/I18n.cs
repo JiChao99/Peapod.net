@@ -38,6 +38,9 @@ public static class I18n
     private static readonly Dictionary<string, string> Zh = new()
     {
         ["ui.theme"] = "主题",
+        ["ui.mode"] = "配置模式",
+        ["ui.mode.basic"] = "基础",
+        ["ui.mode.pro"] = "专业",
         ["ui.theme.system"] = "跟随系统",
         ["ui.theme.light"] = "浅色",
         ["ui.theme.dark"] = "深色",
@@ -45,6 +48,7 @@ public static class I18n
         ["ui.viewMode"] = "视图模式",
         ["ui.viewMode.desktop"] = "桌面（单页）",
         ["ui.viewMode.mobile"] = "移动（同屏多页）",
+        ["ui.viewMode.hint"] = "桌面模式叠放当前页；移动模式同屏并排显示所有页面",
         ["ui.ua"] = "User-Agent（设备模拟）",
         ["ui.ua.default"] = "默认 · 跟随视图模式",
         ["ui.ua.iphone"] = "iPhone · Safari",
@@ -97,6 +101,8 @@ public static class I18n
         ["ui.primaryTag"] = "主",
         ["ui.shotAll"] = "截图全部",
         ["ui.mobile.title"] = "移动端 · {0} 个页面同屏",
+        ["ui.desktop.title"] = "桌面端 · 当前页面",
+        ["ui.stage.ready"] = "{0}/{1} 已就绪",
         ["ui.noSelection"] = "未选择页面",
         ["ui.stage.empty"] = "开始任务后，这里显示主页面",
         ["status.idle"] = "尚未开始",
@@ -175,6 +181,9 @@ public static class I18n
     private static readonly Dictionary<string, string> En = new()
     {
         ["ui.theme"] = "Theme",
+        ["ui.mode"] = "Mode",
+        ["ui.mode.basic"] = "Basic",
+        ["ui.mode.pro"] = "Pro",
         ["ui.theme.system"] = "System",
         ["ui.theme.light"] = "Light",
         ["ui.theme.dark"] = "Dark",
@@ -182,6 +191,7 @@ public static class I18n
         ["ui.viewMode"] = "View mode",
         ["ui.viewMode.desktop"] = "Desktop (single)",
         ["ui.viewMode.mobile"] = "Mobile (multi)",
+        ["ui.viewMode.hint"] = "Desktop stacks pages and shows the active one; Mobile shows every page side by side",
         ["ui.ua"] = "User-Agent (device)",
         ["ui.ua.default"] = "Default · follows view mode",
         ["ui.ua.iphone"] = "iPhone · Safari",
@@ -234,6 +244,8 @@ public static class I18n
         ["ui.primaryTag"] = "P",
         ["ui.shotAll"] = "Capture all",
         ["ui.mobile.title"] = "Mobile · {0} pages side by side",
+        ["ui.desktop.title"] = "Desktop · Active page",
+        ["ui.stage.ready"] = "{0}/{1} ready",
         ["ui.noSelection"] = "No page selected",
         ["ui.stage.empty"] = "Start a task to show the primary page here",
         ["status.idle"] = "Idle",

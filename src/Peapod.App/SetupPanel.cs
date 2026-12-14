@@ -1,13 +1,18 @@
-using Button = AwA.Arc.Button;
-using Input = AwA.Arc.Input;
+using System;
+using System.Linq;
 using AwA.Arc;
-using AwAUI.Controls.Primitives;
 using AwAUI.UI;
 using Peapod.Core;
+using ArcButton = AwA.Arc.Button;
+using ArcInput = AwA.Arc.Input;
+using ArcSelect = AwA.Arc.Select;
 
 namespace Peapod;
 
-/// <summary>左侧设置面板：视图模式、URL 模板、页面行、UA、存储与录制选项、启动/停止与截图。</summary>
+/// <summary>
+/// 左侧设置面板：基础模式只保留视图模式与页面列表；专业模式再展开模板、UA、存储/录制与截图。
+/// 所有控件优先使用 AwA.Arc 现成组件（Field / Input / NumberField / Select / Switch / Tooltip / ScrollArea）。
+/// </summary>
 public sealed partial class SetupPanel : Component
 {
     public PeapodEngine Engine { get; set; } = new();
@@ -16,17 +21,55 @@ public sealed partial class SetupPanel : Component
     public Action? OnStart { get; set; }
     public Action? OnStop { get; set; }
     public Action? OnCancelStart { get; set; }
+    public Action? Changed { get; set; }
+
+    private readonly State<string> _mode = new("basic");
 
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
 
     protected override Node Build()
     {
+        _ = _mode.Value;
+        bool pro = _mode.Value == "pro";
         var running = State.Status is "running" or "starting" or "stopping";
         var templateMode = !string.IsNullOrWhiteSpace(Engine.Template);
         var children = new NodeList();
 
+        // ---- 配置模式（对齐 Go 版基础/专业分层，避免首屏堆满高级参数） ----
+        children.Add(new Div
+        {
+            Style = "display:flex;align-items:center;justify-content:space-between;gap:10px;",
+            Children =
+            [
+                SectionLabel(Tr("ui.mode")),
+                new Div
+                {
+                    Style = "width:124px;display:flex;",
+                    Children =
+                    [
+                        new SegmentedControl
+                        {
+                            Value = _mode.Value,
+                            FullWidth = true,
+                            Size = ControlSize.Small,
+                            Options =
+                            [
+                                new SegmentedOption("basic", Tr("ui.mode.basic")),
+                                new SegmentedOption("pro", Tr("ui.mode.pro")),
+                            ],
+                            ValueChanged = v =>
+                            {
+                                _mode.Value = v;
+                                Refresh();
+                            },
+                        },
+                    ],
+                },
+            ],
+        });
+
         // ---- 视图模式 ----
-        children.Add(SectionLabel(Tr("ui.viewMode")));
+        children.Add(SectionLabelWithHelp(Tr("ui.viewMode"), Tr("ui.viewMode.hint")));
         children.Add(new SegmentedControl
         {
             Value = Engine.ViewMode,
@@ -51,137 +94,193 @@ public sealed partial class SetupPanel : Component
             },
         });
 
-        // ---- URL 模板 ----
-        children.Add(SectionLabel(Tr("ui.template")));
-        children.Add(new Input
+        // ---- 页面列表 ----
+        children.Add(new Div
         {
-            Value = Engine.Template,
-            Placeholder = Tr("ui.template.placeholder"),
-            Size = ControlSize.Small,
-            ValueChanged = v => Engine.Template = v,
+            Style = "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;",
+            Children =
+            [
+                SectionLabelWithHelp(Tr("ui.pages", Engine.Configs.Count), templateMode ? Tr("ui.pages.hintTemplate") : Tr("ui.pages.hint")),
+                Ui.IconButton(
+                    ArcIcons.Plus,
+                    Tr("ui.addPage"),
+                    _ =>
+                    {
+                        Engine.AddPage();
+                        Refresh();
+                    },
+                    disabled: running || Engine.Configs.Count >= 10),
+            ],
         });
-        children.Add(Hint(templateMode ? Tr("ui.pages.hintTemplate") : Tr("ui.template.hint")));
-
-        // ---- 页面行 ----
-        children.Add(SectionLabel(Tr("ui.pages", Engine.Configs.Count)));
         for (var i = 0; i < Engine.Configs.Count; i++)
         {
-            children.Add(PageRow(Engine.Configs[i], i, templateMode, running));
+            children.Add(PageRow(Engine.Configs[i], i, templateMode, running, pro));
         }
-        children.Add(new Button
-        {
-            Variant = ButtonVariant.Ghost,
-            Size = ControlSize.Small,
-            Disabled = running || Engine.Configs.Count >= 10,
-            OnClick = _ =>
-            {
-                Engine.AddPage();
-                Refresh();
-            },
-            Children = [new Text("+ " + Tr("ui.addPage"))],
-        });
 
-        // ---- UA ----
-        children.Add(SectionLabel(Tr("ui.ua")));
-        children.Add(new Select
+        if (pro)
         {
-            Value = Engine.UaPreset,
-            Size = ControlSize.Small,
-            Options = UserAgents.Presets
-                .Select(p => new SelectOption(p.Key, Tr("ui.ua." + p.Key)))
-                .ToList(),
-            ValueChanged = v =>
+            // ---- URL 模板 ----
+            children.Add(new Field
             {
-                Engine.UaPreset = v;
-                Refresh();
-            },
-        });
-        if (Engine.UaPreset == UserAgents.Custom)
-        {
-            children.Add(new Input
-            {
-                Value = Engine.UaCustom,
-                Placeholder = Tr("ui.ua.custom.placeholder"),
+                Label = Tr("ui.template"),
+                Description = Tr("ui.template.hint"),
                 Size = ControlSize.Small,
-                ValueChanged = v => Engine.UaCustom = v,
-            });
-        }
-        children.Add(Hint(Tr("ui.ua.hint")));
-
-        // ---- 存储与录制 ----
-        children.Add(new Switch
-        {
-            Checked = Engine.ShareStorage,
-            Label = Tr("ui.shareStorage"),
-            Disabled = running,
-            CheckedChanged = v => Engine.ShareStorage = v,
-        });
-        children.Add(Hint(Tr("ui.shareStorage.hint")));
-        children.Add(new Switch
-        {
-            Checked = Engine.Record,
-            Label = Tr("ui.record"),
-            Disabled = running,
-            CheckedChanged = v => Engine.Record = v,
-        });
-        children.Add(Hint(Tr("ui.record.hint")));
-
-        // ---- 批量截图 ----
-        children.Add(SectionLabel(Tr("ui.shot")));
-        children.Add(new Input
-        {
-            Value = Engine.ShotName,
-            Placeholder = Tr("ui.shot.placeholder"),
-            Size = ControlSize.Small,
-            Disabled = State.Status != "running",
-            ValueChanged = v => Engine.ShotName = v,
-        });
-        children.Add(Hint(Tr("ui.shot.hint")));
-        children.Add(new Button
-        {
-            Variant = ButtonVariant.Secondary,
-            Size = ControlSize.Small,
-            Disabled = State.Status != "running",
-            OnClick = _ => Engine.ScreenshotAll(),
-            Children = [new Text(Tr("ui.shot.button"))],
-        });
-
-        // ---- 启动 / 停止：固定在面板底部，长表单滚动时也始终可见 ----
-        var footerChildren = new NodeList
-        {
-            new Div
-            {
-                Style = "display:flex;gap:8px;",
                 Children =
                 [
-                    State.Status switch
+                    new ArcInput
                     {
-                        "idle" => new Button
+                        Value = Engine.Template,
+                        Placeholder = Tr("ui.template.placeholder"),
+                        Size = ControlSize.Small,
+                        ValueChanged = v => Engine.Template = v,
+                        OnChange = _ => Refresh(),
+                    },
+                ],
+            });
+
+            // ---- User-Agent ----
+            children.Add(new Field
+            {
+                Label = Tr("ui.ua"),
+                Description = Tr("ui.ua.hint"),
+                Size = ControlSize.Small,
+                Children =
+                [
+                    new ArcSelect
+                    {
+                        Value = Engine.UaPreset,
+                        Size = ControlSize.Small,
+                        Options = UserAgents.Presets
+                            .Select(p => new SelectOption(p.Key, Tr("ui.ua." + p.Key)))
+                            .ToList(),
+                        ValueChanged = v =>
                         {
-                            Variant = ButtonVariant.Primary,
-                            OnClick = _ => OnStart?.Invoke(),
-                            Children = [new Text(Tr("ui.start"))],
-                        },
-                        "starting" => new Button
-                        {
-                            Variant = ButtonVariant.Danger,
-                            OnClick = _ => OnCancelStart?.Invoke(),
-                            Children = [new Text(Tr("ui.cancel"))],
-                        },
-                        "cleanup-error" => new Button
-                        {
-                            Variant = ButtonVariant.Danger,
-                            Disabled = true,
-                            Children = [new Text(Tr("status.cleanupError"))],
-                        },
-                        _ => new Button
-                        {
-                            Variant = ButtonVariant.Danger,
-                            OnClick = _ => OnStop?.Invoke(),
-                            Children = [new Text(State.Status == "stopping" ? Tr("ui.stopping") : Tr("ui.stop"))],
+                            Engine.UaPreset = v;
+                            Refresh();
                         },
                     },
                 ],
+            });
+            if (Engine.UaPreset == UserAgents.Custom)
+            {
+                children.Add(new ArcInput
+                {
+                    Value = Engine.UaCustom,
+                    Placeholder = Tr("ui.ua.custom.placeholder"),
+                    Size = ControlSize.Small,
+                    ValueChanged = v => Engine.UaCustom = v,
+                });
+            }
+
+            // ---- 存储与录制 ----
+            children.Add(new Card
+            {
+                Children =
+                [
+                    new Div
+                    {
+                        Style = "padding:10px;display:flex;flex-direction:column;gap:10px;",
+                        Children =
+                        [
+                            OptionSwitch(
+                                Tr("ui.shareStorage"),
+                                Tr("ui.shareStorage.hint"),
+                                Engine.ShareStorage,
+                                running,
+                                v => Engine.ShareStorage = v),
+                            OptionSwitch(
+                                Tr("ui.record"),
+                                Tr("ui.record.hint"),
+                                Engine.Record,
+                                running,
+                                v => Engine.Record = v),
+                        ],
+                    },
+                ],
+            });
+
+            // ---- 批量截图 ----
+            children.Add(new Field
+            {
+                Label = Tr("ui.shot"),
+                Description = Tr("ui.shot.hint"),
+                Size = ControlSize.Small,
+                Children =
+                [
+                    new Div
+                    {
+                        Style = "display:flex;gap:8px;align-items:center;",
+                        Children =
+                        [
+                            new Div
+                            {
+                                Style = "flex:1;min-width:0;display:flex;",
+                                Children =
+                                [
+                                    new ArcInput
+                                    {
+                                        Value = Engine.ShotName,
+                                        Placeholder = Tr("ui.shot.placeholder"),
+                                        Size = ControlSize.Small,
+                                        Disabled = State.Status != "running",
+                                        ValueChanged = v => Engine.ShotName = v,
+                                    },
+                                ],
+                            },
+                            new ArcButton
+                            {
+                                Variant = ButtonVariant.Secondary,
+                                Size = ControlSize.Small,
+                                Disabled = State.Status != "running",
+                                OnClick = _ => Engine.ScreenshotAll(),
+                                Children =
+                                [
+                                    new Icon(ArcIcons.Camera) { Size = "15px" },
+                                    new Text(Tr("ui.shot.button")),
+                                ],
+                            },
+                        ],
+                    },
+                ],
+            });
+        }
+
+        var footerChildren = new NodeList
+        {
+            State.Status switch
+            {
+                "idle" => new ArcButton
+                {
+                    Variant = ButtonVariant.Primary,
+                    Size = ControlSize.Large,
+                    OnClick = _ => OnStart?.Invoke(),
+                    Rest = new AttributeDictionary { ["style"] = "width:100%;" },
+                    Children = [new Icon(ArcIcons.Play) { Size = "16px" }, new Text(Tr("ui.start"))],
+                },
+                "starting" => new ArcButton
+                {
+                    Variant = ButtonVariant.Danger,
+                    Size = ControlSize.Large,
+                    OnClick = _ => OnCancelStart?.Invoke(),
+                    Rest = new AttributeDictionary { ["style"] = "width:100%;" },
+                    Children = [new Icon(ArcIcons.X) { Size = "16px" }, new Text(Tr("ui.cancel"))],
+                },
+                "cleanup-error" => new ArcButton
+                {
+                    Variant = ButtonVariant.Danger,
+                    Size = ControlSize.Large,
+                    Disabled = true,
+                    Rest = new AttributeDictionary { ["style"] = "width:100%;" },
+                    Children = [new Text(Tr("status.cleanupError"))],
+                },
+                _ => new ArcButton
+                {
+                    Variant = ButtonVariant.Danger,
+                    Size = ControlSize.Large,
+                    OnClick = _ => OnStop?.Invoke(),
+                    Rest = new AttributeDictionary { ["style"] = "width:100%;" },
+                    Children = [new Icon(ArcIcons.Square) { Size = "15px" }, new Text(State.Status == "stopping" ? Tr("ui.stopping") : Tr("ui.stop"))],
+                },
             },
         };
         if (State.Status == "starting")
@@ -198,52 +297,74 @@ public sealed partial class SetupPanel : Component
 
         return new Div
         {
-            Style = "width:360px;flex:0 0 360px;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--arc-border);background-color:var(--arc-surface);",
+            Style = $"width:380px;flex:0 0 380px;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--arc-border);background-color:var(--arc-surface);{Ui.ScrollbarStyle}",
             Children =
             [
-                new Div
+                new ScrollArea
                 {
-                    Style = "flex:1;min-height:0;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:8px;",
-                    Children = children,
+                    Orientation = ScrollOrientation.Vertical,
+                    Rest = new AttributeDictionary
+                    {
+                        ["style"] = "flex:1;min-height:0;width:100%;display:flex;flex-direction:column;border-radius:0;",
+                    },
+                    Children =
+                    [
+                        new Div
+                        {
+                            Style = "padding:12px;display:flex;flex-direction:column;gap:10px;",
+                            Children = children,
+                        },
+                    ],
                 },
                 new Div
                 {
-                    Style = "flex:0 0 auto;padding:12px 14px;border-top:1px solid var(--arc-border);background-color:var(--arc-surface);display:flex;flex-direction:column;gap:6px;",
+                    Style = "flex:0 0 auto;padding:10px 12px;border-top:1px solid var(--arc-border);background-color:var(--arc-surface);display:flex;flex-direction:column;gap:6px;",
                     Children = footerChildren,
                 },
             ],
         };
     }
 
-    private Node PageRow(PageConfig cfg, int index, bool templateMode, bool running)
+    private Node PageRow(PageConfig cfg, int index, bool templateMode, bool running, bool pro)
     {
         var label = index == 0 ? Tr("ui.page.primary") : Tr("ui.page.n", index + 1);
         var name = string.IsNullOrWhiteSpace(cfg.Name) ? label : cfg.Name;
-        var children = new NodeList
+        var cardChildren = new NodeList
         {
             new Div
             {
                 Style = "display:flex;align-items:center;justify-content:space-between;gap:8px;",
                 Children =
                 [
-                    new Text(name) { Style = "font-size:12px;font-weight:600;" },
+                    new Div
+                    {
+                        Style = "display:flex;align-items:center;gap:6px;min-width:0;",
+                        Children =
+                        [
+                            new Icon(index == 0 ? ArcIcons.House : ArcIcons.Globe) { Size = "14px" },
+                            new Text(name)
+                            {
+                                Style = "font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                            },
+                            index == 0
+                                ? new Badge { Variant = BadgeVariant.Accent, Children = [new Text(Tr("ui.primaryTag"))] }
+                                : new Div(),
+                        ],
+                    },
                     index == 0
-                        ? new Badge { Variant = BadgeVariant.Accent, Children = [new Text(Tr("ui.primaryTag"))] }
-                        : new Button
-                        {
-                            Variant = ButtonVariant.Text,
-                            Size = ControlSize.Small,
-                            Disabled = running || Engine.Configs.Count <= 2,
-                            OnClick = _ =>
+                        ? new Div()
+                        : Ui.IconButton(
+                            ArcIcons.Trash2,
+                            Tr("ui.page.remove"),
+                            _ =>
                             {
                                 Engine.RemovePage(cfg.Id);
                                 Refresh();
                             },
-                            Children = [new Text(Tr("ui.page.remove"))],
-                        },
+                            disabled: running || Engine.Configs.Count <= 2),
                 ],
             },
-            new Input
+            new ArcInput
             {
                 Value = cfg.Name,
                 Placeholder = Tr("ui.page.name"),
@@ -251,7 +372,7 @@ public sealed partial class SetupPanel : Component
                 Disabled = running,
                 ValueChanged = v => cfg.Name = v,
             },
-            new Input
+            new ArcInput
             {
                 Value = cfg.Url,
                 Placeholder = templateMode
@@ -264,7 +385,7 @@ public sealed partial class SetupPanel : Component
         };
         if (templateMode)
         {
-            children.Add(new Input
+            cardChildren.Add(new ArcInput
             {
                 Value = cfg.Vars,
                 Placeholder = Tr("ui.vars.placeholder"),
@@ -272,48 +393,116 @@ public sealed partial class SetupPanel : Component
                 Disabled = running,
                 ValueChanged = v => cfg.Vars = v,
             });
-            children.Add(new Text(Engine.TemplatePreview(cfg))
+            cardChildren.Add(new Text(Engine.TemplatePreview(cfg))
             {
                 Style = "font-size:11px;color:var(--arc-text-muted);word-break:break-all;",
             });
         }
-        children.Add(new Div
+        if (pro)
         {
-            Style = "display:flex;gap:6px;align-items:center;",
+            cardChildren.Add(new Div
+            {
+                Style = "display:flex;gap:8px;min-width:0;",
+                Children =
+                [
+                    new Field
+                    {
+                        Label = Tr("ui.res.w"),
+                        Size = ControlSize.Small,
+                        Rest = new AttributeDictionary { ["style"] = "flex:1;min-width:0;" },
+                        Children =
+                        [
+                            new NumberField
+                            {
+                                Value = cfg.ResW,
+                                Min = 200,
+                                Max = 3840,
+                                Step = 10,
+                                Size = ControlSize.Small,
+                                Disabled = running,
+                                ValueChanged = v => cfg.ResW = v,
+                            },
+                        ],
+                    },
+                    new Field
+                    {
+                        Label = Tr("ui.res.h"),
+                        Size = ControlSize.Small,
+                        Rest = new AttributeDictionary { ["style"] = "flex:1;min-width:0;" },
+                        Children =
+                        [
+                            new NumberField
+                            {
+                                Value = cfg.ResH,
+                                Min = 200,
+                                Max = 3840,
+                                Step = 10,
+                                Size = ControlSize.Small,
+                                Disabled = running,
+                                ValueChanged = v => cfg.ResH = v,
+                            },
+                        ],
+                    },
+                ],
+            });
+        }
+
+        return new Card
+        {
             Children =
             [
-                new Input
+                new Div
                 {
-                    Value = cfg.ResW.ToString("0"),
-                    Placeholder = Tr("ui.res.w"),
-                    Size = ControlSize.Small,
-                    Disabled = running,
-                    ValueChanged = v => cfg.ResW = double.TryParse(v, out var n) ? n : cfg.ResW,
-                },
-                new Input
-                {
-                    Value = cfg.ResH.ToString("0"),
-                    Placeholder = Tr("ui.res.h"),
-                    Size = ControlSize.Small,
-                    Disabled = running,
-                    ValueChanged = v => cfg.ResH = double.TryParse(v, out var n) ? n : cfg.ResH,
+                    Style = "padding:10px;display:flex;flex-direction:column;gap:8px;",
+                    Children = cardChildren,
                 },
             ],
-        });
-
-        return new Div
-        {
-            // 用内联样式而不是 Tailwind 工具类：本工程未接入 AwAUI.Tailwind，
-            // Class 里的工具类不会生效（未接入 AwAUI.Tailwind 入口样式表）。
-            Style = "flex:0 0 auto;min-width:0;",
-            Children = [new Card { Children = children }],
         };
     }
 
-    private static Node SectionLabel(string text) => new Text(text)
+    private Node OptionSwitch(string label, string hint, bool value, bool disabled, Action<bool> changed)
     {
-        Style = "font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--arc-text-muted);margin-top:8px;",
-    };
+        return new Div
+        {
+            Style = "display:flex;flex-direction:column;gap:4px;",
+            Children =
+            [
+                new Switch
+                {
+                    Checked = value,
+                    Label = label,
+                    Disabled = disabled,
+                    CheckedChanged = changed,
+                },
+                new Text(hint)
+                {
+                    Style = "font-size:11px;line-height:1.45;color:var(--arc-text-muted);padding-left:42px;",
+                },
+            ],
+        };
+    }
+
+    private Node SectionLabel(string text, string? help = null)
+    {
+        var children = new NodeList
+        {
+            new Text(text)
+            {
+                Style = "font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:0.06em;color:var(--arc-text-muted);",
+            },
+        };
+        if (!string.IsNullOrEmpty(help))
+        {
+            children.Add(Ui.InfoHint(help));
+        }
+        return new Div
+        {
+            Style = "display:flex;align-items:center;gap:6px;",
+            Children = children,
+        };
+    }
+
+    private Node SectionLabelWithHelp(string text, string? help = null) => SectionLabel(text, help);
 
     private static Node Hint(string text) => new Text(text)
     {
@@ -321,7 +510,4 @@ public sealed partial class SetupPanel : Component
     };
 
     private void Refresh() => Changed?.Invoke();
-
-    /// <summary>面板自身需要重绘时（增删页面、切换模板模式）触发。</summary>
-    public Action? Changed { get; set; }
 }
