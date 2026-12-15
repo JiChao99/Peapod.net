@@ -23,7 +23,7 @@
 | E. NativeAOT | 预估 8–12 MB | — | 只要 WebView2 Runtime | **未实测**，见 §3 |
 
 命令（`Peapod.*` 是我们在 `Directory.Build.props` 里加的自定义开关，避免把 `PublishTrimmed`/`PublishAot`
-当全局属性传给 `vendor/` 里的分析器项目 —— 那些是 netstandard2.0，会直接报错）：
+当全局属性传给依赖项目/分析器包）：
 
 ```bash
 # A（推荐）
@@ -85,18 +85,14 @@ export DOTNET_ROOT="$USERPROFILE/.dotnet"; export PATH="$DOTNET_ROOT:$PATH"   # 
 # 1) 裁剪 + 单文件 + 压缩（实测 14.5 MB）
 dotnet publish src/Peapod.App -c Release -r win-x64 --self-contained true \
   -p:PeapodTrim=true -p:PeapodSingleFile=true -p:EnableCompressionInSingleFile=true \
-  -p:DebugType=none -m:1 -o artifacts/win-x64
+  -p:DebugType=none -o artifacts/win-x64
 
 # 2) 逐项对比：去掉 EnableCompressionInSingleFile / 去掉 PeapodTrim 各跑一次
 
 # 3) AOT（需要 Desktop development with C++ + Windows SDK）
 dotnet publish src/Peapod.App -c Release -r win-x64 \
-  -p:NativeAot=true -p:SizeOptimized=true -m:1 -o artifacts/aot
+  -p:NativeAot=true -p:SizeOptimized=true -o artifacts/aot
 ```
-
-> `-m:1` 不是必需的，但能规避我们已知的「同一项目被两条引用路径各建一次」的并发写锁问题
-> （`AwAUI.Desktop` 经 `AwAUI.Desktop.Windows` 与 `AwAUI.WebView.Desktop` 两个上下文各构建一次，
-> Release 并行时偶发 `CS2012 / MSB3027` 文件占用）。
 
 ## 5. 安装包本体的开销（除 exe 外）
 
@@ -119,8 +115,7 @@ dotnet publish src/Peapod.App -c Release -r win-x64 \
 
 ## 7. 顺带记录的两个构建坑
 
-1. `PublishAot` / `PublishTrimmed` **不能当命令行全局属性**传给本仓库：会传到 `vendor/` 里的
-   `AwAUI.Generators`、`AwAUI.Markup.Generator`（netstandard2.0），直接 `NETSDK1207 / NETSDK1124`。
-   解法就是我们 `Directory.Build.props` 里的 `NativeAot` / `PeapodTrim` / `PeapodSingleFile` 自定义开关。
+1. `PublishAot` / `PublishTrimmed` 不要作为全局属性无差别传给全部依赖；
+   解法是 `Directory.Build.props` 里的 `NativeAot` / `PeapodTrim` / `PeapodSingleFile` 自定义开关。
 2. `Directory.Build.props` 的 XML 注释里不能出现 `--`（我写命令示例时踩了，报 `MSB4024` 且表现为
    `TargetFramework 为空`，很容易误判成项目配置坏了）。

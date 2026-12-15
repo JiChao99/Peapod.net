@@ -24,6 +24,30 @@ public sealed partial class PeapodShell : Component
 
     public AppServices? Services { get; set; }
 
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not PeapodShell o) return false;
+        return EqualityComparer<AppServices?>.Default.Equals(Services, o.Services);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        if (other is not PeapodShell o || ReferenceEquals(Services, o.Services)) return;
+        if (_subscribed && _services is not null)
+        {
+            _services.Engine.Changed -= OnEngineChanged;
+            _subscribed = false;
+        }
+        Services = o.Services;
+        _services = o.Services;
+        if (_services is not null)
+        {
+            _services.Engine.Changed += OnEngineChanged;
+            _subscribed = true;
+            _services.Engine.SetLang(_lang.Value);
+        }
+    }
+
     protected override void OnMount()
     {
         EnsureServices();
@@ -98,7 +122,7 @@ public sealed partial class PeapodShell : Component
     private AppServices? EnsureServices()
     {
         _services ??= Services ?? AppServices.Instance;
-                if (_services is null || _subscribed)
+        if (_services is null || _subscribed)
         {
             return _services;
         }

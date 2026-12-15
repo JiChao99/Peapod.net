@@ -25,6 +25,30 @@ public sealed partial class SetupPanel : Component
 
     private readonly State<string> _mode = new("basic");
 
+    protected override bool PropsEqual(Component other)
+    {
+        if (other is not SetupPanel o) return false;
+        return ReferenceEquals(Engine, o.Engine)
+            && EqualityComparer<AppState>.Default.Equals(State, o.State)
+            && EqualityComparer<string>.Default.Equals(Lang, o.Lang)
+            && EqualityComparer<Action?>.Default.Equals(OnStart, o.OnStart)
+            && EqualityComparer<Action?>.Default.Equals(OnStop, o.OnStop)
+            && EqualityComparer<Action?>.Default.Equals(OnCancelStart, o.OnCancelStart)
+            && EqualityComparer<Action?>.Default.Equals(Changed, o.Changed);
+    }
+
+    protected override void AdoptProps(Component other)
+    {
+        if (other is not SetupPanel o) return;
+        Engine = o.Engine;
+        State = o.State;
+        Lang = o.Lang;
+        OnStart = o.OnStart;
+        OnStop = o.OnStop;
+        OnCancelStart = o.OnCancelStart;
+        Changed = o.Changed;
+    }
+
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
 
     protected override Node Build()

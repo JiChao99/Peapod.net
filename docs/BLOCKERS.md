@@ -1,7 +1,7 @@
 # 平台与运行注意事项
 
 > 本文只保留当前仍有参考价值的平台环境、线程模型与已知踩坑。
-> 2026-12-14：已按 AwAUI `v0.2.15` 更新；历史移植过程记录已清理。
+> 2026-12-15：已改用 AwAUI `0.2.18` / AwAUI.Arc `0.1.9` NuGet 包，不再使用 vendor 源码与本地补丁。
 
 ## Linux
 
@@ -21,7 +21,7 @@ WebKitGTK 对象有线程亲和性：`Navigate` / `Reload` / `EvaluateScriptAsyn
 ### 已知不稳定项
 
 多 WebView 反复 start/stop 偶发 native 崩溃仍未完全定位，需后续压测取证。
-当前版本（AwAUI v0.2.15 同步后）尚未在 Linux 真机复测。
+当前版本（AwAUI 0.2.18 NuGet）尚未在 Linux 真机复测。
 
 ## Windows
 
@@ -32,8 +32,7 @@ AwAUI v0.2.11+ 已能在非 STA 时给出 `ThreadingModelUnsupported` 诊断，�
 
 ### WebView2 初始化与 WebMessage
 
-- Win32 `WebMessageReceived` 的 `sourceOrigin` 必须规范化成 origin；当前靠本地补丁
-  `docs/patches/awaui-win32-origin-normalize.patch`，上游合入前不要删除。
+- Win32 `WebMessageReceived` 的 `sourceOrigin` 由 AwAUI 0.2.16+（NuGet）规范化，无需本地补丁。
 - 共享存储依赖上游 `v0.2.11` 的 profile environment 复用，已在 Windows 实测两页同时 `ready`。
 
 ### 渲染路径
@@ -43,11 +42,10 @@ AwAUI v0.2.11+ 已能在非 STA 时给出 `ThreadingModelUnsupported` 诊断，�
 
 ## macOS
 
-代码路径未真机运行。`PlatformCapture` 尚无 darwin 分支，屏幕截图兜底不可用；
-需等框架原生快照能力或后续补充 macOS 实现。
+代码路径未真机运行。AwAUI 0.2.16+ 已提供 macOS 原生快照能力，但 Peapod 的 `PlatformCapture` 尚无 darwin 分支且尚未接入原生快照 API。
 
 ## 截图兜底
 
-`PlatformCapture` 当前用屏幕区域抓取（Windows GDI BitBlt / Linux X11 XGetImage）作为临时方案。
+`PlatformCapture` 当前仍用屏幕区域抓取（Windows GDI BitBlt / Linux X11 XGetImage）作为临时方案。
 窗口被遮挡或页面不在前台时可能截不到正确内容，且无法按配置分辨率归一化；
-框架补齐 Win32/Linux 原生快照后应整体替换。
+AwAUI 0.2.16+ 已提供 Win32/Linux 原生 `CaptureSnapshotAsync`，后续应切换到该 API。

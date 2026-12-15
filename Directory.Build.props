@@ -1,13 +1,10 @@
 <Project>
   <!--
     Peapod (AwAUI 版) 仓库级 MSBuild 属性。
-    注意：vendor/ 下的 AwAUI 与 AwA.Arc 各有自己的 Directory.Build.props，MSBuild 从项目目录
-    向上查找时会先命中它们并停止，因此本文件不会污染框架源码的构建。
+    框架通过 NuGet PackageReference 引用（AwAUI 0.2.18 / AwAUI.Arc 0.1.9），不再使用 vendor 源码。
   -->
   <PropertyGroup>
     <PeapodRoot>$(MSBuildThisFileDirectory)</PeapodRoot>
-    <AwAUIRoot>$(PeapodRoot)vendor/AwAUI/</AwAUIRoot>
-    <ArcRoot>$(PeapodRoot)vendor/AwA.Arc/</ArcRoot>
 
     <TargetFramework>net11.0</TargetFramework>
     <LangVersion>preview</LangVersion>
@@ -27,15 +24,14 @@
 
   <!--
     NativeAOT 发布开关：dotnet publish src/Peapod.App -c Release -r win-x64 -p:NativeAot=true -p:SizeOptimized=true
-    与 vendor/AwAUI/samples/Directory.Build.props 同一套写法：用自定义属性 NativeAot 映射到标准 PublishAot，
-    避免把 PublishAot 当命令行全局属性传给 vendor/ 里的分析器项目（netstandard2.0 会报 NETSDK1207）。
+    用自定义属性 NativeAot 映射到标准 PublishAot，避免把 PublishAot 当命令行全局属性传给依赖项目。
   -->
   <PropertyGroup Condition="'$(NativeAot)' == 'true'">
     <PublishAot>true</PublishAot>
   </PropertyGroup>
 
   <!--
-    裁剪 / 单文件发布开关（同样是自定义属性，避免把修剪相关属性当全局属性传给 vendor 里的分析器项目）：
+    裁剪 / 单文件发布开关：
       dotnet publish src/Peapod.App -c Release -r win-x64 (self-contained) -p:PeapodTrim=true -p:PeapodSingleFile=true
   -->
   <PropertyGroup Condition="'$(PeapodTrim)' == 'true'">
@@ -66,7 +62,6 @@
     <StartupHookSupport>false</StartupHookSupport>
   </PropertyGroup>
 
-  <!-- 与 AwAUI 0.2.15 的 SizeOptimized 预设对齐：裁掉可选子系统，减小 NativeAOT 体积。 -->
   <ItemGroup Condition="'$(NativeAot)' == 'true' and '$(SizeOptimized)' == 'true'">
     <RuntimeHostConfigurationOption Include="AwAUI.Diagnostics.Enabled" Value="false" Trim="true" />
     <RuntimeHostConfigurationOption Include="AwAUI.UI.HotReload.Enabled" Value="false" Trim="true" />

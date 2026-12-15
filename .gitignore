@@ -5,9 +5,6 @@ obj/
 .idea/
 *.suo
 
-# 框架源码（构建期 ProjectReference，按需浅克隆）
-vendor/AwAUI/
-vendor/AwA.Arc/
 
 # 测试与调试产物
 TestResults/

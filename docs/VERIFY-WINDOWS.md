@@ -1,6 +1,6 @@
 # Windows 真机验证记录
 
-> 最近更新：2026-12-14（AwAUI v0.2.15 + 应用侧运行期优化）
+> 最近更新：2026-12-15（AwAUI 0.2.18 NuGet + Arc 0.1.9 + 手写组件胶水）
 > 环境：Windows 11 x64 · .NET SDK 11.0.101 · Edge WebView2 Runtime · GPU D3D11
 
 ## 当前验证结论
