@@ -26,7 +26,7 @@
 | 变体 | 每页分辨率 200–3840 配置 | ⚠️ 表单/录制已保存字段，尚未完整接入页面实际视口尺寸 |
 | 变体 | User-Agent 预设（iPhone/iPad/Android/Chrome/Edge/Firefox/Safari/自定义） | ✅ 单测覆盖 |
 | 存储 | 共享存储 / 每页独立临时 profile（停任务删目录） | ✅ 实测（Win32 environment 复用） |
-| 证据 | 批量截图 / 录制步骤截图 | ⚠️ 仍走屏幕区域抓取（Win32 BitBlt / Linux X11）；原生快照能力待框架补齐 |
+| 证据 | 批量截图 / 录制步骤截图 | ⚠️ 当前仍走屏幕区域抓取（Win32 BitBlt / Linux X11）；AwAUI 0.2.16+ 已提供原生快照 API，Peapod 尚未接入 |
 | 证据 | 操作录制：`session.json` + `script.jsonl` + `steps/NNNN/*.png` + `summary.json` | ✅ 核心路径实测 |
 | 证据 | 录制记录浏览器 / HTML 报告导出 / 脚本回放 | ⚠️ 代码与单测已有，端到端覆盖仍有限 |
 | 自动化 | MCP 服务端（10 个 `peapod_*` 工具、Bearer token、本机发现文件） | ✅ 实测 |
@@ -37,7 +37,7 @@
 
 > 平台状态：**Windows** 核心链路已实测；**Linux** 仅有旧构建记录，当前版本未复测；
 > **macOS** 尚未真机运行，且当前没有原生窗口截图兜底。
-> 详见 [docs/VERIFY-WINDOWS.md](docs/VERIFY-WINDOWS.md) 与 [docs/UPDATE-0.2.15.md](docs/UPDATE-0.2.15.md)。
+> 详见 [docs/VERIFY-WINDOWS.md](docs/VERIFY-WINDOWS.md) 与 [docs/UPDATE-0.2.18.md](docs/UPDATE-0.2.18.md)。
 
 ---
 
@@ -48,10 +48,9 @@
 | [docs/SUMMARY.md](docs/SUMMARY.md) | 当前状态、代码结构、已知限制与后续路线 |
 | [docs/VERIFY-WINDOWS.md](docs/VERIFY-WINDOWS.md) | Windows 真机验证记录与截图索引 |
 | [docs/AWAUI-FIXES.md](docs/AWAUI-FIXES.md) | AwAUI 框架侧剩余缺陷与能力缺口 |
-| [docs/UPDATE-0.2.15.md](docs/UPDATE-0.2.15.md) | AwAUI v0.2.15 同步、应用侧适配与运行期优化记录 |
+| [docs/UPDATE-0.2.18.md](docs/UPDATE-0.2.18.md) | AwAUI 0.2.18 NuGet 迁移、手写组件胶水与 UI 刷新记录 |
 | [docs/PACKAGING-WINDOWS.md](docs/PACKAGING-WINDOWS.md) | Windows 裁剪/单文件发布体积实测与 AOT 说明 |
 | [docs/BLOCKERS.md](docs/BLOCKERS.md) | 平台环境、线程模型与已知踩坑记录 |
-| [vendor/LOCK.md](vendor/LOCK.md) | vendor 框架版本锁定与复现方式 |
 
 ---
 
@@ -73,8 +72,7 @@ Peapod.net/
 │   └── AppServices.cs        #   引擎 ↔ 平台接线、MCP 生命周期
 ├── tests/Peapod.Core.Tests/  # Core 单元测试（147 项）
 ├── scripts/                  # setup-webview-linux.sh、run-dev.sh
-├── docs/                     # 设计、验证与框架问题记录
-└── vendor/                   # 框架源码（gitignore；按 vendor/LOCK.md 拉取）
+└── docs/                     # 设计、验证与框架问题记录
 ```
 
 **分层约定**：`Peapod.Core` 不引用任何 UI/WebView 类型，页面能力抽象成 `IPageHost`
@@ -85,19 +83,10 @@ Peapod.net/
 
 ## 构建与运行
 
-前置：**.NET SDK 11**（AwAUI `global.json` 要求 `11.0.100+`）。
+前置：**.NET SDK 11**（项目目标框架为 `net11.0`）。
 
 ```sh
-# 1) 拉取锁定版本的框架源码（见 vendor/LOCK.md）
-git clone https://github.com/AwAUI/AwAUI.git vendor/AwAUI
-git -C vendor/AwAUI checkout v0.2.15
-git clone https://github.com/AwAUI/AwA.Arc.git vendor/AwA.Arc
-git -C vendor/AwA.Arc checkout fafac23
-
-# 2) 应用本地 Win32 origin 规范化补丁
-git apply -p1 docs/patches/awaui-win32-origin-normalize.patch
-
-# 3) 构建与测试
+# 依赖通过 NuGet 引用（AwAUI 0.2.18 / AwAUI.Arc 0.1.9）
 dotnet build src/Peapod.App
 dotnet test  tests/Peapod.Core.Tests
 ```
@@ -144,7 +133,7 @@ DISPLAY=:99 scripts/run-dev.sh
 - 项目处于 **Preview**，功能与接口可能大改。
 - 界面缩放 100/125/150 尚未实现。
 - 软件渲染路径（`--software`）在完整界面上仍有框架渲染异常。
-- Win32/Linux 原生 WebView 快照尚未接入，当前截图依赖屏幕抓取。
+- AwAUI 已提供 Win32/Linux 原生 WebView 快照 API，但 Peapod 当前截图仍依赖屏幕抓取，尚未切换。
 - 每页分辨率已保存在配置与录制里，但尚未完整驱动实际页面视口。
 - Linux 当前版本未复测；macOS 尚未运行。
 

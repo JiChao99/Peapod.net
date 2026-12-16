@@ -28,13 +28,13 @@
 
 | 组件 | 版本 / 方式 |
 | --- | --- |
-| `vendor/AwAUI` | `v0.2.15`（`385b100`）+ 本地 F1 origin 规范化补丁 |
-| `vendor/AwA.Arc` | `fafac23` |
+| `AwAUI` | NuGet `0.2.18`（含 `#32` 原生快照、`#33` origin 规范化） |
+| `AwAUI.Arc` | NuGet `0.1.9` |
 | 运行时 | .NET SDK 11 / `net11.0` |
 | WebView | Windows WebView2 / Linux WebKitGTK / macOS WKWebView |
-| 版本锁定 | 见 [`vendor/LOCK.md`](../vendor/LOCK.md) |
+| 组件胶水 | 不使用 `AwAUI.Generators`（无 NuGet 包）；5 个手写组件显式实现 `PropsEqual` / `AdoptProps` |
 
-`vendor/` 目录不提交到仓库（体积过大），按 `vendor/LOCK.md` 拉取并应用补丁即可复现。
+框架全部通过 NuGet 引用，仓库不再依赖 `vendor/` 源码。
 
 ## 4. 目录结构
 
@@ -44,23 +44,23 @@ src/Peapod.App/     # AwAUI 桌面宿主与界面
 tests/Peapod.Core.Tests/
 scripts/            # Linux WebKitGTK 本地安装与开发启动脚本
 docs/               # 状态、验证、框架问题、发布说明
-vendor/             # 框架源码（gitignore）
 ```
 
 ## 5. 最近完成的关键工作
 
-- 升级 AwAUI 到 `v0.2.15`，接入真实 HTTP 状态码、平台原生导航错误码、`FailureMessage` 与 STA 诊断。
+- 从 vendor 源码迁移到 NuGet：AwAUI `0.2.18` + AwAUI.Arc `0.1.9`，移除生成器依赖，手写组件 Props 胶水。
+- UI 刷新：Arc 自定义标题栏、Compact 密度、基础/专业模式、Field/Tooltip/NumberField/ScrollArea 等。
 - 应用侧运行期优化：合并 UI 刷新、单次持锁快照、`input`/`scroll` 按帧合并、去掉导航等待泄漏、
   固定启动/停止操作栏、录制列表缓存。
-- F1 origin 规范化保留为本地补丁（上游 `v0.2.15` 尚未包含）。
+- F1 origin 规范化与 F6 原生快照已由 AwAUI 0.2.16 发布。
 - 清理历史补丁与过期文档，统一为当前状态说明。
 
-详细记录见 [`UPDATE-0.2.15.md`](UPDATE-0.2.15.md)。
+详细记录见 [`UPDATE-0.2.18.md`](UPDATE-0.2.18.md)。
 
 ## 6. 已知限制
 
 - 项目处于 Preview，接口和功能仍可能大改。
-- 界面缩放、--software 软件渲染、Win32/Linux 原生快照、每页分辨率驱动实际视口尚未完成。
+- 界面缩放、--software 软件渲染、Peapod 接入原生快照 API、每页分辨率驱动实际视口尚未完成。
 - Linux 当前版本未复测；macOS 未运行。
 - 录制记录浏览器 / HTML 报告 / 回放端到端覆盖仍有限。
 - 裁剪发布下 MCP 仍受反射式 JSON 序列化限制（见 `PACKAGING-WINDOWS.md`）。
@@ -68,6 +68,5 @@ vendor/             # 框架源码（gitignore）
 ## 7. 后续路线
 
 1. 应用侧：补齐未端到端验证的回放/HTML 报告/批量截图/录制浏览器，完善每页分辨率与视口应用。
-2. 框架侧：F1 origin 补丁上游化、Win32/Linux 原生快照（F6）、软件渲染与渲染稳定性（F11）、
-   UI 全局缩放（F8）。
+2. 框架侧：软件渲染与渲染稳定性（F11）、UI 全局缩放（F8）、组件胶水生成器的 NuGet 分发。
 3. 平台侧：Linux 当前版本复测，macOS 首次运行与截图兜底。

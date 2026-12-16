@@ -6,7 +6,14 @@ using AwAUI.DevTools;
 using AwAUI.Diagnostics;
 using AwAUI.Platform;
 using AwAUI.UI;
-using AwAUI.WebView.Desktop;
+using AwAUI.WebView;
+#if PEAPOD_WIN32
+using AwAUI.WebView.Win32;
+#elif PEAPOD_MACOS
+using AwAUI.WebView.MacOS;
+#elif PEAPOD_LINUX
+using AwAUI.WebView.Linux;
+#endif
 
 namespace Peapod
 {
@@ -29,8 +36,20 @@ namespace Peapod
             var builder = AwAppBuilder.Create()
                 .UsePlatformDetect()
                 .UseGpuRenderer(preferGpu)
-                .UseDefaultTextEngine()
-                .UseWebView();
+                .UseDefaultTextEngine();
+
+#if PEAPOD_LINUX
+            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"))
+                && AwAUI.Linux.Gtk.GtkPlatform.IsAvailable)
+            {
+                builder.UsePlatform(new AwAUI.Linux.Gtk.GtkPlatform());
+            }
+            WebViewRegistry.RegisterDefault(new LinuxWebViewBackend());
+#elif PEAPOD_WIN32
+            WebViewRegistry.RegisterDefault(new Win32WebViewBackend());
+#elif PEAPOD_MACOS
+            WebViewRegistry.RegisterDefault(new MacWebViewBackend());
+#endif
 
             // 按官方组合根约定：桌面 head 负责挂内嵌 DevTools（F12 开关；--devtools 启动即打开）。
             // https://awaui.com/docs/getting-started（示例约定）+ rules.txt 规则 12
