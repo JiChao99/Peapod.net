@@ -272,12 +272,12 @@ public sealed partial class PeapodEngine
     private void RecordOpLocked(Operation op, string source)
     {
         var r = _rec;
-        if (r is null)
+        if (r is not null)
         {
-            return;
+            r.Seq++;
+            r.RecordOp(this, op, source);
         }
-        r.Seq++;
-        r.RecordOp(this, op, source);
+        RecordFlowOpLocked(op, source, r?.Seq ?? 0, r?.Dir ?? string.Empty);
     }
 
     /// <summary>摘下记录器并让其协程收尾。调用方持锁。</summary>

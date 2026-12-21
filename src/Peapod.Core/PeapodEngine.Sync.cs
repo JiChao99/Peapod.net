@@ -92,6 +92,7 @@ public sealed partial class PeapodEngine
 
             if (p.IsPrimary)
             {
+                RecordFlowNavigationLocked(url);
                 // 导航开始时已经跟随过就不再重复；这里兑底重定向落地与未发 NavigationStarting 的后端。
                 if (!string.Equals(p.FollowedAt, url, StringComparison.Ordinal))
                 {

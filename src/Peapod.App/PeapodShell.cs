@@ -17,6 +17,7 @@ public sealed partial class PeapodShell : Component
     private readonly State<bool> _systemDark = new(false);
     private IAppearancePreference? _appearance;
     private readonly State<bool> _showRecordings = new(false);
+    private readonly State<string?> _panel = new((string?)null);
     private AppServices? _services;
     private bool _subscribed;
     private string _scalePct = "100";
@@ -273,6 +274,7 @@ public sealed partial class PeapodShell : Component
     protected override Node Build()
     {
         _ = _rev.Value;
+        _ = _panel.Value;
         if (EnsureServices() is not { } services)
         {
             return new Text("Peapod: services unavailable");
@@ -290,6 +292,11 @@ public sealed partial class PeapodShell : Component
             Lang = lang,
             OnSelect = engine.SetActive,
             OnToggleRecordings = () => _showRecordings.Value = !_showRecordings.Value,
+            OnOpenPanel = p =>
+            {
+                _showRecordings.Value = false;
+                _panel.Value = p;
+            },
         };
 
         var body = new Div
@@ -317,6 +324,33 @@ public sealed partial class PeapodShell : Component
                         OnClose = () => _showRecordings.Value = false,
                     }
                     : new Div(),
+                _panel.Value switch
+                {
+                    "verify" => new VerificationPanel
+                    {
+                        Engine = engine,
+                        Lang = lang,
+                        OnClose = () => _panel.Value = null,
+                    },
+                    "pagediff" => new PageDiffPanel
+                    {
+                        Engine = engine,
+                        Lang = lang,
+                        OnClose = () => _panel.Value = null,
+                    },
+                    "flow" => new FlowPanel
+                    {
+                        Engine = engine,
+                        Lang = lang,
+                        OnClose = () => _panel.Value = null,
+                    },
+                    "evidence" => new EvidencePanel
+                    {
+                        Lang = lang,
+                        OnClose = () => _panel.Value = null,
+                    },
+                    _ => new Div(),
+                },
             ],
         };
 

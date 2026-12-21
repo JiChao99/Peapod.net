@@ -358,6 +358,70 @@ public static class Scripts
         """;
     }
 
+    /// <summary>页面差异快照脚本：返回标题、URL、有界正文文本与 readyState。</summary>
+    public static string PageDiffScript() => """
+        (() => {
+          let text = '';
+          try { text = ((document.body && document.body.innerText) || '').slice(0, 4000); } catch {}
+          return {
+            title: (document.title || '').slice(0, 300),
+            url: (location.href || '').slice(0, 1000),
+            text,
+            readyState: document.readyState || '',
+          };
+        })();
+        """;
+
+    /// <summary>验证探针：读取页面文本、URL、HTTP 状态、console 错误与选择器可见性。</summary>
+    public static string VerificationScript(IReadOnlyList<VerificationCheck> checks)
+    {
+        var payload = System.Text.Json.JsonSerializer.Serialize(checks, Json.Compact);
+        return $$"""
+        (() => {
+          const checks = {{payload}};
+          const d = window.__peapodDiag || { console: [], errors: [] };
+          let httpStatus = 0;
+          try {
+            const nav = performance.getEntriesByType('navigation')[0];
+            if (nav && typeof nav.responseStatus === 'number') httpStatus = nav.responseStatus;
+          } catch {}
+          let text = '';
+          try { text = ((document.body && document.body.innerText) || '').slice(0, 4000); } catch {}
+          const rows = [];
+          for (let i = 0; i < checks.length; i++) {
+            const check = checks[i];
+            const row = { index: i, exists: false, visible: false, text: '', error: '' };
+            if (check.kind === 'text' || check.kind === 'dom') {
+              try {
+                const el = check.selector ? document.querySelector(check.selector) : document.body;
+                row.exists = !!el;
+                if (el) {
+                  try { row.text = (el.innerText || el.textContent || '').slice(0, 4000); } catch {}
+                  try {
+                    const rect = el.getBoundingClientRect();
+                    const style = getComputedStyle(el);
+                    row.visible = !!(rect.width || rect.height) && style.display !== 'none' && style.visibility !== 'hidden';
+                  } catch {}
+                }
+              } catch (err) { row.error = String(err && err.message || err).slice(0, 500); }
+            }
+            rows.push(row);
+          }
+          const consoleErrors = (d.console || []).filter(item => item.level === 'error').map(item => item.text)
+            .concat((d.errors || []).map(item => item.message || 'error')).slice(-20);
+          return {
+            href: location.href,
+            readyState: document.readyState,
+            httpStatus,
+            text,
+            consoleErrors,
+            diagnosticsAvailable: !!window.__peapodDiag,
+            checks: rows,
+          };
+        })();
+        """;
+    }
+
     /// <summary>
     /// 轻量、按需的诊断收集器：有界环形缓冲保存 console、未捕获错误与网络活动，
     /// 通过 window.__peapodDiag 读取。自带幂等守卫，重复注入不会二次包裹。

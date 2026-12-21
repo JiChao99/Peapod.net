@@ -48,6 +48,7 @@ public sealed class PageRecord
     public double ResW { get; set; }
     public double ResH { get; set; }
     public string InjectJS { get; set; } = string.Empty;
+    public bool Diagnostics { get; set; }
     public readonly List<InjectedEvent> InjectedEvents = [];
     public IPageHost? Host;
     /// <summary>loading | ready | error | closed | paused</summary>
@@ -671,6 +672,7 @@ public sealed partial class PeapodEngine
                 SyncOn = true,
                 IsPrimary = i == 0,
                 InjectJS = rp.InjectJS,
+                Diagnostics = req.Diagnostics,
             };
 
             IPageHost? host = null;

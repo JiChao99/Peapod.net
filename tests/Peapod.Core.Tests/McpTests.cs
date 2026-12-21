@@ -37,7 +37,7 @@ public class McpTests
     }
 
     [Fact]
-    public async Task ToolsList_ExposesTheTenPeapodTools()
+    public async Task ToolsList_ExposesTheElevenPeapodTools()
     {
         var engine = new PeapodEngine();
         using var server = NewServer(engine);
@@ -45,11 +45,11 @@ public class McpTests
         var msg = JsonNode.Parse(body!)!;
         var tools = msg["result"]!["tools"]!.AsArray();
         var names = tools.Select(t => t!["name"]!.GetValue<string>()).ToList();
-        Assert.Equal(10, names.Count);
+        Assert.Equal(11, names.Count);
         foreach (var expected in new[]
         {
             "peapod_status", "peapod_start", "peapod_stop", "peapod_navigate", "peapod_reload",
-            "peapod_set_sync", "peapod_send_operation", "peapod_replay", "peapod_screenshot", "peapod_diagnostics",
+            "peapod_set_sync", "peapod_send_operation", "peapod_replay", "peapod_screenshot", "peapod_verify", "peapod_diagnostics",
         })
         {
             Assert.Contains(expected, names);

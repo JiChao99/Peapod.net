@@ -30,6 +30,12 @@ public static class Artifacts
 
     public static string RecordingRoot() => Path.Combine(UserArtifactRoot(), "recordings");
 
+    public static string VerificationRoot() => Path.Combine(UserArtifactRoot(), "verifications");
+
+    public static string ProfilesRoot() => Path.Combine(UserArtifactRoot(), "profiles");
+
+    public static string RecentTasksPath() => Path.Combine(UserArtifactRoot(), "recent-tasks.json");
+
     /// <summary>创建 root/{base}_{timestamp} 并返回绝对路径；时间戳让重复批次互不覆盖。</summary>
     public static string BatchDir(string root, string baseName)
     {

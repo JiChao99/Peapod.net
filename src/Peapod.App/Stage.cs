@@ -19,6 +19,7 @@ public sealed partial class Stage : Component
     public string Lang { get; set; } = "zh";
     public Action<string>? OnSelect { get; set; }
     public Action? OnToggleRecordings { get; set; }
+    public Action<string>? OnOpenPanel { get; set; }
 
     private readonly State<string?> _detailsId = new((string?)null);
     private readonly State<string> _urlDraft = new(string.Empty);
@@ -125,6 +126,24 @@ public sealed partial class Stage : Component
                             ShowDot = true,
                             Children = [new Text(Tr("ui.stage.ready", readyCount, pages.Count))],
                         },
+                        Ui.IconButton(
+                            ArcIcons.ShieldCheck,
+                            Tr("verify.button"),
+                            _ => OnOpenPanel?.Invoke("verify"),
+                            disabled: State.Status != "running"),
+                        Ui.IconButton(
+                            ArcIcons.Columns2,
+                            Tr("pagediff.title"),
+                            _ => OnOpenPanel?.Invoke("pagediff"),
+                            disabled: State.Status != "running"),
+                        Ui.IconButton(
+                            ArcIcons.Clock,
+                            Tr("flow.title"),
+                            _ => OnOpenPanel?.Invoke("flow")),
+                        Ui.IconButton(
+                            ArcIcons.FolderOpen,
+                            Tr("evidence.title"),
+                            _ => OnOpenPanel?.Invoke("evidence")),
                         Ui.IconButton(
                             ArcIcons.Camera,
                             Tr("ui.shot.button"),
