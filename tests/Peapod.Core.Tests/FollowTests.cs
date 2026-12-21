@@ -104,8 +104,8 @@ public class FollowTests
                 f2.Url = "https://c.com/step2";
                 break;
             case "replay-queued":
-                f1.Queue.Writer.TryWrite(new Operation { Type = "click" });
-                f2.Queue.Writer.TryWrite(new Operation { Type = "click" });
+                f1.Queue.Push(new Operation { Type = "click" });
+                f2.Queue.Push(new Operation { Type = "click" });
                 break;
             case "replay-may-navigate":
                 f1.NavPendingAt = DateTime.UtcNow;

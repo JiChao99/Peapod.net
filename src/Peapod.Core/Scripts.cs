@@ -22,6 +22,42 @@ public static class Scripts
           const MAX_SEL = 2048;
           const MAX_VAL = 10000;
 
+          // 原生 alert/confirm/prompt 记录为弹窗证据；回放期间返回默认答案避免阻塞。
+          const clipDialog = (value, limit) => {
+            const text = String(value == null ? '' : value);
+            return text.length > limit ? text.slice(0, limit) : text;
+          };
+          const reportDialog = (kind, message, value) => {
+            try {
+              if (window.awaui && typeof window.awaui.postMessage === 'function') {
+                window.awaui.postMessage(JSON.stringify({
+                  type: 'dialog', pageId: PAGE_ID, kind,
+                  text: clipDialog(message, 4000),
+                  value: kind === 'prompt' ? clipDialog(value, 200) : ''
+                }));
+              }
+            } catch {}
+          };
+          const wrapNativeDialog = (name, kind) => {
+            const orig = window[name];
+            if (typeof orig !== 'function') return;
+            try {
+              window[name] = function (message) {
+                const fallback = arguments.length > 1 ? arguments[1] : '';
+                reportDialog(kind, message, fallback);
+                if (window.__syncReplaying) {
+                  if (kind === 'confirm') return true;
+                  if (kind === 'prompt') return arguments.length > 1 && fallback != null ? String(fallback) : null;
+                  return undefined;
+                }
+                return orig.apply(window, arguments);
+              };
+            } catch {}
+          };
+          wrapNativeDialog('alert', 'alert');
+          wrapNativeDialog('confirm', 'confirm');
+          wrapNativeDialog('prompt', 'prompt');
+
           function escapeIdentifier(value) {
             if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value);
             let escaped = '';
@@ -261,6 +297,283 @@ public static class Scripts
             }
           })();
         """;
+
+    /// <summary>注入脚本桥：提供 window.peapod.emit 事件上报（限流）并在文档开始执行用户脚本。</summary>
+    public static string InjectedPreload(string pageId, string script)
+    {
+        if (string.IsNullOrWhiteSpace(script))
+        {
+            return string.Empty;
+        }
+        var pageIdJson = System.Text.Json.JsonSerializer.Serialize(pageId);
+        var sourceJson = System.Text.Json.JsonSerializer.Serialize(script);
+        return $$"""
+        (() => {
+          const PAGE_ID = {{pageIdJson}};
+          const INJECT_SOURCE = {{sourceJson}};
+          const MAX_PAYLOAD = 4000;
+          let tokens = 50;
+          let tokenAt = Date.now();
+          const takeToken = () => {
+            const now = Date.now();
+            tokens = Math.min(50, tokens + (now - tokenAt) * 20 / 1000);
+            tokenAt = now;
+            if (tokens < 1) return false;
+            tokens--;
+            return true;
+          };
+          const clip = (s, max) => {
+            const text = String(s ?? '');
+            return text.length <= max ? text : text.slice(0, max);
+          };
+          try {
+            const peapod = window.peapod || (window.peapod = {});
+            peapod.pageId = PAGE_ID;
+            peapod.emit = function(name, payload) {
+              if (!takeToken()) return Promise.resolve(false);
+              let text;
+              try {
+                text = JSON.stringify(payload === undefined ? null : payload);
+                if (!text) text = 'null';
+                if (text.length > MAX_PAYLOAD) text = text.slice(0, MAX_PAYLOAD);
+              } catch (_) {
+                text = JSON.stringify({ error: 'payload is too large or not serializable' });
+              }
+              try {
+                if (window.awaui && typeof window.awaui.postMessage === 'function') {
+                  window.awaui.postMessage(JSON.stringify({
+                    type: 'injectedEvent',
+                    pageId: PAGE_ID,
+                    name: clip(name === undefined || name === null || name === '' ? 'event' : String(name), 64),
+                    payload: clip(text, MAX_PAYLOAD)
+                  }));
+                  return Promise.resolve(true);
+                }
+              } catch (_) {}
+              return Promise.resolve(false);
+            };
+          } catch (err) {
+            console.error('[Peapod inject bridge]', err);
+          }
+          try {
+            const factory = new Function('return (async () => {\n' + INJECT_SOURCE + '\n})();\n//# sourceURL=peapod-inject.js');
+            Promise.resolve(factory()).catch((err) => console.error('[Peapod inject]', err));
+          } catch (err) {
+            console.error('[Peapod inject]', err);
+          }
+        })();
+        """;
+    }
+
+    /// <summary>仅允许操作主页面时注入到跟随页的拦截层：阻断可信用户输入，但放行脚本回放。</summary>
+    public static string PrimaryOnlyGuard(string label)
+    {
+        var labelJson = System.Text.Json.JsonSerializer.Serialize(label);
+        return $$"""
+        (() => {
+          try {
+            if (window.__peapodPrimaryOnly) return;
+            window.__peapodPrimaryOnly = true;
+            const BLOCK = ['click','dblclick','mousedown','mouseup','mousemove','pointerdown','pointerup','pointermove','wheel','touchstart','touchmove','keydown','keypress','keyup','beforeinput','input','change','submit','contextmenu','dragstart'];
+            const guard = (e) => {
+              if (e && e.isTrusted) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+              }
+            };
+            for (const type of BLOCK) window.addEventListener(type, guard, true);
+            const host = document.createElement('div');
+            host.setAttribute('data-peapod-primary-only', '1');
+            host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:auto;';
+            const shadow = host.attachShadow({ mode: 'closed' });
+            shadow.innerHTML = '<style>div{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.08);cursor:not-allowed;font:600 12px system-ui,sans-serif}span{padding:6px 12px;border-radius:999px;background:rgba(20,20,20,.82);color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.25)}</style><div><span>' + {{labelJson}} + '</span></div>';
+            const attach = () => { if (document.documentElement && !host.isConnected) document.documentElement.appendChild(host); };
+            if (document.documentElement) attach(); else document.addEventListener('DOMContentLoaded', attach, { once: true });
+          } catch (_) {}
+        })();
+        """;
+    }
+
+    /// <summary>录制任务专用：观察 DOM 弹窗/浮动提示并在出现后上报。</summary>
+    public static string DialogPreload(string pageId)
+    {
+        var pageIdJson = System.Text.Json.JsonSerializer.Serialize(pageId);
+        return $$"""
+        (() => {
+          try {
+            if (window.__peapodDialog) return;
+            window.__peapodDialog = true;
+            const PAGE_ID = {{pageIdJson}};
+            const MAX_TEXT = 4000;
+            const MAX_SEL = 512;
+            const QUIET = 220;
+            const MAX_DELAY = 900;
+            const MIN_GAP = 800;
+            const DIALOGS = 'dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"],[role="alert"],[role="status"]';
+            const FLOAT_ROLES = new Set(['alert', 'status']);
+            const states = new WeakMap();
+            const tracked = new Set();
+            let timer = 0;
+            let firstAt = 0;
+            let lastSend = 0;
+            const visible = (el) => {
+              try {
+                const r = el.getBoundingClientRect();
+                const s = getComputedStyle(el);
+                return !!(r.width || r.height) && s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity || 1) > 0;
+              } catch { return false; }
+            };
+            const floating = (el) => {
+              try {
+                let n = el;
+                for (let i = 0; n && n.nodeType === 1 && i < 6; i++, n = n.parentElement) {
+                  const p = getComputedStyle(n).position;
+                  if (p === 'fixed' || p === 'sticky') return true;
+                }
+              } catch {}
+              return false;
+            };
+            const inModal = (el) => {
+              try { return !!el.closest('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]'); } catch { return false; }
+            };
+            const isCandidate = (el) => {
+              if (!el || el.nodeType !== 1) return false;
+              const tag = String(el.localName || '').toLowerCase();
+              const role = String(el.getAttribute('role') || '').toLowerCase();
+              if (tag === 'dialog' && el.hasAttribute('open')) return true;
+              if (role === 'dialog' || role === 'alertdialog' || el.getAttribute('aria-modal') === 'true') return true;
+              if (FLOAT_ROLES.has(role)) return floating(el) && !inModal(el);
+              return false;
+            };
+            const describe = (el) => {
+              const tag = String(el.localName || el.tagName || '').toLowerCase();
+              const role = String(el.getAttribute('role') || '').toLowerCase();
+              let kind = 'modal';
+              if (tag === 'dialog' || role === 'dialog' || role === 'alertdialog') kind = 'dialog';
+              else if (FLOAT_ROLES.has(role)) kind = 'toast';
+              const id = el.id ? '#' + el.id : '';
+              const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3).join('.') : '';
+              const selector = (id || (tag + (cls ? '.' + cls : ''))).slice(0, MAX_SEL);
+              let text = '';
+              try { text = (el.innerText || el.textContent || '').trim(); } catch {}
+              return { kind, role, selector, text: text.slice(0, MAX_TEXT) };
+            };
+            const send = (kind, role, text, selector) => {
+              const now = Date.now();
+              if (now - lastSend < MIN_GAP) return;
+              lastSend = now;
+              try {
+                if (window.awaui && typeof window.awaui.postMessage === 'function') {
+                  window.awaui.postMessage(JSON.stringify({
+                    type: 'dialog', pageId: PAGE_ID, kind, role, text, selector, value: ''
+                  }));
+                }
+              } catch {}
+            };
+            const consider = (el) => {
+              if (!visible(el)) return;
+              const d = describe(el);
+              const now = Date.now();
+              const prev = states.get(el);
+              if (prev && prev.text === d.text && now - prev.at < 5000) return;
+              states.set(el, { text: d.text, at: now });
+              if (!d.text && d.kind !== 'dialog') return;
+              tracked.add(el);
+              send(d.kind, d.role, d.text, d.selector);
+            };
+            const scan = () => {
+              for (const el of tracked) {
+                if (!el.isConnected || !isCandidate(el) || !visible(el)) {
+                  tracked.delete(el);
+                  states.delete(el);
+                }
+              }
+              let nodes;
+              try { nodes = document.querySelectorAll(DIALOGS); } catch { return; }
+              for (const el of nodes) consider(el);
+            };
+            const schedule = () => {
+              const now = Date.now();
+              if (!firstAt) firstAt = now;
+              clearTimeout(timer);
+              const wait = Math.max(0, Math.min(QUIET, MAX_DELAY - (now - firstAt)));
+              timer = setTimeout(() => { timer = 0; firstAt = 0; scan(); }, wait);
+            };
+            const start = () => {
+              try {
+                new MutationObserver(schedule).observe(document.documentElement || document, { childList: true, subtree: true, attributes: true, characterData: true });
+              } catch {}
+              schedule();
+            };
+            if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });
+          } catch {}
+        })();
+        """;
+    }
+
+    /// <summary>页面差异快照脚本：返回标题、URL、有界正文文本与 readyState。</summary>
+    public static string PageDiffScript() => """
+        (() => {
+          let text = '';
+          try { text = ((document.body && document.body.innerText) || '').slice(0, 4000); } catch {}
+          return {
+            title: (document.title || '').slice(0, 300),
+            url: (location.href || '').slice(0, 1000),
+            text,
+            readyState: document.readyState || '',
+          };
+        })();
+        """;
+
+    /// <summary>验证探针：读取页面文本、URL、HTTP 状态、console 错误与选择器可见性。</summary>
+    public static string VerificationScript(IReadOnlyList<VerificationCheck> checks)
+    {
+        var payload = System.Text.Json.JsonSerializer.Serialize(checks, Json.Compact);
+        return $$"""
+        (() => {
+          const checks = {{payload}};
+          const d = window.__peapodDiag || { console: [], errors: [] };
+          let httpStatus = 0;
+          try {
+            const nav = performance.getEntriesByType('navigation')[0];
+            if (nav && typeof nav.responseStatus === 'number') httpStatus = nav.responseStatus;
+          } catch {}
+          let text = '';
+          try { text = ((document.body && document.body.innerText) || '').slice(0, 4000); } catch {}
+          const rows = [];
+          for (let i = 0; i < checks.length; i++) {
+            const check = checks[i];
+            const row = { index: i, exists: false, visible: false, text: '', error: '' };
+            if (check.kind === 'text' || check.kind === 'dom') {
+              try {
+                const el = check.selector ? document.querySelector(check.selector) : document.body;
+                row.exists = !!el;
+                if (el) {
+                  try { row.text = (el.innerText || el.textContent || '').slice(0, 4000); } catch {}
+                  try {
+                    const rect = el.getBoundingClientRect();
+                    const style = getComputedStyle(el);
+                    row.visible = !!(rect.width || rect.height) && style.display !== 'none' && style.visibility !== 'hidden';
+                  } catch {}
+                }
+              } catch (err) { row.error = String(err && err.message || err).slice(0, 500); }
+            }
+            rows.push(row);
+          }
+          const consoleErrors = (d.console || []).filter(item => item.level === 'error').map(item => item.text)
+            .concat((d.errors || []).map(item => item.message || 'error')).slice(-20);
+          return {
+            href: location.href,
+            readyState: document.readyState,
+            httpStatus,
+            text,
+            consoleErrors,
+            diagnosticsAvailable: !!window.__peapodDiag,
+            checks: rows,
+          };
+        })();
+        """;
+    }
 
     /// <summary>
     /// 轻量、按需的诊断收集器：有界环形缓冲保存 console、未捕获错误与网络活动，

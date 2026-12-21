@@ -10,7 +10,7 @@ using ArcSelect = AwA.Arc.Select;
 namespace Peapod;
 
 /// <summary>
-/// 左侧设置面板：基础模式只保留视图模式与页面列表；专业模式再展开模板、UA、存储/录制与截图。
+/// 左侧设置面板：基础模式保留视图模式、界面缩放与页面列表；专业模式再展开模板、UA、存储/录制与截图。
 /// 所有控件优先使用 AwA.Arc 现成组件（Field / Input / NumberField / Select / Switch / Tooltip / ScrollArea）。
 /// </summary>
 public sealed partial class SetupPanel : Component
@@ -21,32 +21,21 @@ public sealed partial class SetupPanel : Component
     public Action? OnStart { get; set; }
     public Action? OnStop { get; set; }
     public Action? OnCancelStart { get; set; }
+    public Action<string>? OnScaleChange { get; set; }
     public Action? Changed { get; set; }
 
     private readonly State<string> _mode = new("basic");
+    private readonly State<bool> _bulkOpen = new(false);
+    private readonly State<string> _bulkText = new(string.Empty);
+    private readonly State<List<string>> _profiles = new(new List<string>());
+    private readonly State<string> _profileSel = new(string.Empty);
+    private readonly State<string> _profileName = new(string.Empty);
+    private readonly State<List<RecentTask>> _recents = new(new List<RecentTask>());
 
-    protected override bool PropsEqual(Component other)
+    protected override void OnMount()
     {
-        if (other is not SetupPanel o) return false;
-        return ReferenceEquals(Engine, o.Engine)
-            && EqualityComparer<AppState>.Default.Equals(State, o.State)
-            && EqualityComparer<string>.Default.Equals(Lang, o.Lang)
-            && EqualityComparer<Action?>.Default.Equals(OnStart, o.OnStart)
-            && EqualityComparer<Action?>.Default.Equals(OnStop, o.OnStop)
-            && EqualityComparer<Action?>.Default.Equals(OnCancelStart, o.OnCancelStart)
-            && EqualityComparer<Action?>.Default.Equals(Changed, o.Changed);
-    }
-
-    protected override void AdoptProps(Component other)
-    {
-        if (other is not SetupPanel o) return;
-        Engine = o.Engine;
-        State = o.State;
-        Lang = o.Lang;
-        OnStart = o.OnStart;
-        OnStop = o.OnStop;
-        OnCancelStart = o.OnCancelStart;
-        Changed = o.Changed;
+        _profiles.Value = ProfileStore.List();
+        _recents.Value = RecentTaskStore.Load();
     }
 
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
@@ -54,6 +43,11 @@ public sealed partial class SetupPanel : Component
     protected override Node Build()
     {
         _ = _mode.Value;
+        _ = _bulkOpen.Value;
+        _ = _bulkText.Value;
+        _ = _profileSel.Value;
+        _ = _profileName.Value;
+        _ = _recents.Value;
         bool pro = _mode.Value == "pro";
         var running = State.Status is "running" or "starting" or "stopping";
         var templateMode = !string.IsNullOrWhiteSpace(Engine.Template);
@@ -103,6 +97,7 @@ public sealed partial class SetupPanel : Component
             [
                 new SegmentedOption("desktop", Tr("ui.viewMode.desktop")),
                 new SegmentedOption("mobile", Tr("ui.viewMode.mobile")),
+                new SegmentedOption("free", Tr("ui.viewMode.free")),
             ],
             ValueChanged = v =>
             {
@@ -118,6 +113,96 @@ public sealed partial class SetupPanel : Component
             },
         });
 
+        // ---- 界面缩放（AwAUI UIHost.ContentScale，对应 Go 版 100/125/150%） ----
+        children.Add(SectionLabel(Tr("ui.scale")));
+        children.Add(new SegmentedControl
+        {
+            Value = Engine.ScalePct,
+            FullWidth = true,
+            Size = ControlSize.Small,
+            Options =
+            [
+                new SegmentedOption("100", "100%"),
+                new SegmentedOption("125", "125%"),
+                new SegmentedOption("150", "150%"),
+            ],
+            ValueChanged = v =>
+            {
+                Engine.ScalePct = v;
+                OnScaleChange?.Invoke(v);
+                Refresh();
+            },
+        });
+
+        // ---- 最近 MCP 调用 ----
+        var mcpCalls = Engine.McpCallsSnapshot();
+        if (mcpCalls.Count > 0)
+        {
+            children.Add(SectionLabel(Tr("ui.mcpLog")));
+            foreach (var call in mcpCalls.AsEnumerable().Reverse().Take(5))
+            {
+                children.Add(new Div
+                {
+                    Style = "display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--arc-border);border-radius:8px;font-size:11px;background-color:var(--arc-surface);",
+                    Children =
+                    [
+                        new Text(call.At) { Style = "color:var(--arc-text-muted);" },
+                        new Text(call.Name) { Style = "font-weight:600;white-space:nowrap;" },
+                        new Badge
+                        {
+                            Key = "mcp-" + call.At + "-" + call.Name,
+                            Variant = call.Ok ? BadgeVariant.Success : BadgeVariant.Danger,
+                            Children = [new Text(call.Ok ? "OK" : "ERR")],
+                        },
+                        new Text(call.Detail) { Style = "flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--arc-text-muted);" },
+                    ],
+                });
+            }
+        }
+
+        // ---- 最近任务 ----
+        if (_recents.Value.Count > 0)
+        {
+            children.Add(SectionLabel(Tr("ui.recent")));
+            foreach (var recent in _recents.Value)
+            {
+                var title = recent.Title;
+                children.Add(new Card
+                {
+                    Key = "recent-" + recent.SavedAt + "-" + title,
+                    Interactive = true,
+                    OnClick = _ =>
+                    {
+                        var err = Engine.ApplyRecentTask(recent);
+                        if (err is not null)
+                        {
+                            Engine.SetNotice(err);
+                        }
+                        else
+                        {
+                            Engine.SetNotice(Tr("notice.recentLoaded", title));
+                            Refresh();
+                        }
+                    },
+                    Children =
+                    [
+                        new Div
+                        {
+                            Style = "padding:8px 10px;display:flex;flex-direction:column;gap:2px;",
+                            Children =
+                            [
+                                new Text(title) { Style = "font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
+                                new Text(Tr("ui.recent.meta", recent.Profile.Pages.Count, recent.Profile.ViewMode))
+                                {
+                                    Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                                },
+                            ],
+                        },
+                    ],
+                });
+            }
+        }
+
         // ---- 页面列表 ----
         children.Add(new Div
         {
@@ -125,17 +210,36 @@ public sealed partial class SetupPanel : Component
             Children =
             [
                 SectionLabelWithHelp(Tr("ui.pages", Engine.Configs.Count), templateMode ? Tr("ui.pages.hintTemplate") : Tr("ui.pages.hint")),
-                Ui.IconButton(
-                    ArcIcons.Plus,
-                    Tr("ui.addPage"),
-                    _ =>
-                    {
-                        Engine.AddPage();
-                        Refresh();
-                    },
-                    disabled: running || Engine.Configs.Count >= 10),
+                new Div
+                {
+                    Style = "display:flex;align-items:center;gap:4px;",
+                    Children =
+                    [
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Ghost,
+                            Size = ControlSize.Small,
+                            Disabled = running || templateMode,
+                            OnClick = _ => _bulkOpen.Value = !_bulkOpen.Value,
+                            Children = [new Text(Tr("ui.bulk.open"))],
+                        },
+                        Ui.IconButton(
+                            ArcIcons.Plus,
+                            Tr("ui.addPage"),
+                            _ =>
+                            {
+                                Engine.AddPage();
+                                Refresh();
+                            },
+                            disabled: running || Engine.Configs.Count >= 10),
+                    ],
+                },
             ],
         });
+        if (_bulkOpen.Value && !templateMode)
+        {
+            children.Add(BulkAddCard(running));
+        }
         for (var i = 0; i < Engine.Configs.Count; i++)
         {
             children.Add(PageRow(Engine.Configs[i], i, templateMode, running, pro));
@@ -143,6 +247,8 @@ public sealed partial class SetupPanel : Component
 
         if (pro)
         {
+            children.Add(ProfileCard(running));
+
             // ---- URL 模板 ----
             children.Add(new Field
             {
@@ -196,6 +302,31 @@ public sealed partial class SetupPanel : Component
                 });
             }
 
+            // ---- 同步节奏 ----
+            children.Add(new Field
+            {
+                Label = Tr("ui.syncDelay"),
+                Description = Tr("ui.syncDelay.hint"),
+                Size = ControlSize.Small,
+                Children =
+                [
+                    new ArcSelect
+                    {
+                        Value = Engine.SyncDelay,
+                        Size = ControlSize.Small,
+                        Disabled = running,
+                        Options = PeapodEngine.SyncDelayOptions
+                            .Select(v => new SelectOption(v, Tr("ui.syncDelay." + v)))
+                            .ToList(),
+                        ValueChanged = v =>
+                        {
+                            Engine.SyncDelay = v;
+                            Refresh();
+                        },
+                    },
+                ],
+            });
+
             // ---- 存储与录制 ----
             children.Add(new Card
             {
@@ -213,11 +344,23 @@ public sealed partial class SetupPanel : Component
                                 running,
                                 v => Engine.ShareStorage = v),
                             OptionSwitch(
+                                Tr("ui.primaryOnly"),
+                                Tr("ui.primaryOnly.hint"),
+                                Engine.PrimaryOnly,
+                                running,
+                                v => Engine.PrimaryOnly = v),
+                            OptionSwitch(
                                 Tr("ui.record"),
                                 Tr("ui.record.hint"),
                                 Engine.Record,
                                 running,
                                 v => Engine.Record = v),
+                            OptionSwitch(
+                                Tr("ui.diagnostics"),
+                                Tr("ui.diagnostics.hint"),
+                                Engine.Diagnostics,
+                                running,
+                                v => Engine.Diagnostics = v),
                         ],
                     },
                 ],
@@ -349,6 +492,222 @@ public sealed partial class SetupPanel : Component
         };
     }
 
+    private Node ProfileCard(bool running)
+    {
+        var options = new List<SelectOption> { new(string.Empty, Tr("ui.profiles.none")) };
+        foreach (var name in _profiles.Value)
+        {
+            options.Add(new SelectOption(name, name));
+        }
+        return new Card
+        {
+            Children =
+            [
+                new Div
+                {
+                    Style = "padding:10px;display:flex;flex-direction:column;gap:8px;",
+                    Children =
+                    [
+                        SectionLabel(Tr("ui.profiles")),
+                        new Div
+                        {
+                            Style = "display:flex;gap:6px;align-items:center;",
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Style = "flex:1;min-width:0;display:flex;",
+                                    Children =
+                                    [
+                                        new ArcSelect
+                                        {
+                                            Value = _profileSel.Value,
+                                            Size = ControlSize.Small,
+                                            Disabled = running,
+                                            Options = options,
+                                            ValueChanged = v => _profileSel.Value = v,
+                                        },
+                                    ],
+                                },
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Secondary,
+                                    Size = ControlSize.Small,
+                                    Disabled = running || _profileSel.Value.Length == 0,
+                                    OnClick = _ =>
+                                    {
+                                        var name = _profileSel.Value;
+                                        var err = Engine.LoadProfile(name);
+                                        if (err is not null)
+                                        {
+                                            Engine.SetNotice(err);
+                                        }
+                                        else
+                                        {
+                                            Engine.SetNotice(Tr("notice.profileLoaded", name));
+                                            Refresh();
+                                        }
+                                    },
+                                    Children = [new Text(Tr("ui.profiles.load"))],
+                                },
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Ghost,
+                                    Size = ControlSize.Small,
+                                    Disabled = running || _profileSel.Value.Length == 0,
+                                    OnClick = _ =>
+                                    {
+                                        var name = _profileSel.Value;
+                                        if (ProfileStore.Delete(name))
+                                        {
+                                            _profileSel.Value = string.Empty;
+                                            _profiles.Value = ProfileStore.List();
+                                            Engine.SetNotice(Tr("notice.profileDeleted", name));
+                                        }
+                                    },
+                                    Children = [new Text(Tr("ui.profiles.delete"))],
+                                },
+                            ],
+                        },
+                        new Div
+                        {
+                            Style = "display:flex;gap:6px;align-items:center;",
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Style = "flex:1;min-width:0;display:flex;",
+                                    Children =
+                                    [
+                                        new ArcInput
+                                        {
+                                            Value = _profileName.Value,
+                                            Placeholder = Tr("ui.profiles.namePlaceholder"),
+                                            Size = ControlSize.Small,
+                                            Disabled = running,
+                                            ValueChanged = v => _profileName.Value = v,
+                                        },
+                                    ],
+                                },
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Secondary,
+                                    Size = ControlSize.Small,
+                                    Disabled = running || _profileName.Value.Trim().Length == 0,
+                                    OnClick = _ =>
+                                    {
+                                        var name = _profileName.Value.Trim();
+                                        if (name.Length == 0)
+                                        {
+                                            Engine.SetNotice(Tr("err.profileEmpty"));
+                                            return;
+                                        }
+                                        var err = Engine.SaveProfile(name);
+                                        if (err is not null)
+                                        {
+                                            Engine.SetNotice(err);
+                                            return;
+                                        }
+                                        _profileName.Value = string.Empty;
+                                        _profileSel.Value = name;
+                                        _profiles.Value = ProfileStore.List();
+                                        Engine.SetNotice(Tr("notice.profileSaved", name));
+                                    },
+                                    Children = [new Text(Tr("ui.profiles.save"))],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+    }
+
+    private Node BulkAddCard(bool running)
+    {
+        var lines = PeapodEngine.ParseUrlLines(_bulkText.Value);
+        var existing = Engine.Configs.Count;
+        var replace = Engine.Configs.All(c =>
+            string.IsNullOrWhiteSpace(c.Name) && string.IsNullOrWhiteSpace(c.Url) &&
+            string.IsNullOrWhiteSpace(c.Vars) && string.IsNullOrWhiteSpace(c.InjectJS) &&
+            c.ResW == Engine.ResW && c.ResH == Engine.ResH);
+        if (replace)
+        {
+            existing = 0;
+        }
+        var over = existing + lines.Count > 10;
+        var preview = over
+            ? Tr("err.bulkTooMany", lines.Count, existing)
+            : Tr("ui.bulk.preview", lines.Count, existing);
+        return new Card
+        {
+            Children =
+            [
+                new Div
+                {
+                    Style = "padding:10px;display:flex;flex-direction:column;gap:8px;",
+                    Children =
+                    [
+                        new Textarea
+                        {
+                            Value = _bulkText.Value,
+                            Placeholder = Tr("ui.bulk.placeholder"),
+                            Rows = 3,
+                            Disabled = running,
+                            ValueChanged = v =>
+                            {
+                                _bulkText.Value = v;
+                                Refresh();
+                            },
+                        },
+                        new Text(Tr("ui.bulk.hint"))
+                        {
+                            Style = "font-size:11px;line-height:1.45;color:var(--arc-text-muted);",
+                        },
+                        new Text(preview)
+                        {
+                            Style = $"font-size:11px;color:{(over ? "var(--arc-danger)" : "var(--arc-text-muted)")};",
+                        },
+                        new Div
+                        {
+                            Style = "display:flex;justify-content:flex-end;gap:6px;",
+                            Children =
+                            [
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Ghost,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => _bulkOpen.Value = false,
+                                    Children = [new Text(Tr("ui.cancel"))],
+                                },
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Primary,
+                                    Size = ControlSize.Small,
+                                    Disabled = running || lines.Count == 0 || over,
+                                    OnClick = _ =>
+                                    {
+                                        var (n, err) = Engine.BulkAddUrls(_bulkText.Value);
+                                        if (err is not null)
+                                        {
+                                            Engine.SetNotice(err);
+                                            return;
+                                        }
+                                        _bulkText.Value = string.Empty;
+                                        _bulkOpen.Value = false;
+                                        Engine.SetNotice(Tr("notice.bulkDone", n));
+                                        Refresh();
+                                    },
+                                    Children = [new Text(Tr("ui.bulk.generate"))],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+    }
+
     private Node PageRow(PageConfig cfg, int index, bool templateMode, bool running, bool pro)
     {
         var label = index == 0 ? Tr("ui.page.primary") : Tr("ui.page.n", index + 1);
@@ -375,17 +734,35 @@ public sealed partial class SetupPanel : Component
                                 : new Div(),
                         ],
                     },
-                    index == 0
-                        ? new Div()
-                        : Ui.IconButton(
-                            ArcIcons.Trash2,
-                            Tr("ui.page.remove"),
-                            _ =>
-                            {
-                                Engine.RemovePage(cfg.Id);
-                                Refresh();
-                            },
-                            disabled: running || Engine.Configs.Count <= 2),
+                    new Div
+                    {
+                        Style = "display:flex;align-items:center;gap:2px;",
+                        Children =
+                        [
+                            Engine.Configs.Count < 10
+                                ? Ui.IconButton(
+                                    ArcIcons.Copy,
+                                    Tr("ui.page.copy"),
+                                    _ =>
+                                    {
+                                        Engine.DuplicatePage(cfg.Id);
+                                        Refresh();
+                                    },
+                                    disabled: running)
+                                : new Div(),
+                            index == 0
+                                ? new Div()
+                                : Ui.IconButton(
+                                    ArcIcons.Trash2,
+                                    Tr("ui.page.remove"),
+                                    _ =>
+                                    {
+                                        Engine.RemovePage(cfg.Id);
+                                        Refresh();
+                                    },
+                                    disabled: running || Engine.Configs.Count <= 2),
+                        ],
+                    },
                 ],
             },
             new ArcInput
@@ -424,6 +801,22 @@ public sealed partial class SetupPanel : Component
         }
         if (pro)
         {
+            cardChildren.Add(new Field
+            {
+                Label = Tr("ui.injectJS"),
+                Size = ControlSize.Small,
+                Children =
+                [
+                    new Textarea
+                    {
+                        Value = cfg.InjectJS,
+                        Placeholder = Tr("ui.injectJS.placeholder"),
+                        Rows = 2,
+                        Disabled = running,
+                        ValueChanged = v => cfg.InjectJS = v,
+                    },
+                ],
+            });
             cardChildren.Add(new Div
             {
                 Style = "display:flex;gap:8px;min-width:0;",

@@ -39,7 +39,8 @@ public sealed class AppServices : IDisposable
             onNavCompleted: (id, url, ok, err, status, platformError) => Engine.HandleNavigationCompleted(id, url, ok, err, status, platformError),
             onDomReady: id => Engine.HandleDomReady(id),
             onMessage: (id, origin, message) => OnGuestMessage(id, origin, message),
-            onNavStarted: (id, url, isRedirect) => Engine.HandleNavigationStarted(id, url, isRedirect))
+            onNavStarted: (id, url, isRedirect) => Engine.HandleNavigationStarted(id, url, isRedirect),
+            onDialog: (id, kind, role, text, selector, value, origin) => OnGuestDialog(id, origin, kind, role, text, selector, value))
         {
             InitialUri = Uri.TryCreate(req.Page.Url, UriKind.Absolute, out var initial) ? initial : null,
         };
@@ -47,7 +48,7 @@ public sealed class AppServices : IDisposable
         {
             _origins[req.Page.Id] = req.Origin;
         }
-        host.CaptureOverride = () => CapturePageAsync(req.Page);
+        host.CaptureOverride = () => PlatformCapture.CapturePageAsync(req.Page);
         return host;
     }
 
@@ -68,15 +69,45 @@ public sealed class AppServices : IDisposable
         {
             return;
         }
-        if (payload is null || payload.Operation is null)
+        if (payload is null)
+        {
+            return;
+        }
+        if (string.Equals(payload.Type, "injectedEvent", StringComparison.Ordinal))
+        {
+            var err = Engine.InjectedEvent(pageId, origin, expected, payload.Name ?? string.Empty, payload.Payload ?? string.Empty);
+            if (err is not null && err != "injected event rate limit exceeded")
+            {
+                Console.Error.WriteLine($"[{pageId}] injected event rejected: {err}");
+            }
+            return;
+        }
+        if (string.Equals(payload.Type, "dialog", StringComparison.Ordinal))
+        {
+            OnGuestDialog(pageId, origin, payload.Kind ?? "dialog", payload.Role ?? string.Empty, payload.Text ?? string.Empty, payload.Selector ?? string.Empty, payload.Value ?? string.Empty);
+            return;
+        }
+        if (payload.Operation is null)
         {
             return;
         }
         Engine.CaptureFromGuest(payload.PageId ?? pageId, origin, expected, payload.Operation);
     }
 
+    private void OnGuestDialog(string pageId, string origin, string kind, string role, string text, string selector, string value)
+    {
+        string expected;
+        lock (_origins)
+        {
+            expected = _origins.GetValueOrDefault(pageId) ?? string.Empty;
+        }
+        Engine.HandleDialog(pageId, origin, expected, kind, role, text, selector, value);
+    }
+
     private Task<byte[]?> CapturePageAsync(PageRecord page) =>
-        PlatformCapture.CapturePageAsync(page);
+        page.Host is { } host
+            ? host.CaptureAsync(CancellationToken.None)
+            : Task.FromResult<byte[]?>(null);
 
     public void Dispose()
     {
@@ -85,9 +116,17 @@ public sealed class AppServices : IDisposable
     }
 }
 
-/// <summary>访客页面上报的载荷：{pageId, operation}。</summary>
+/// <summary>访客页面上报的载荷：{pageId, operation} 或注入脚本事件 {type, pageId, name, payload}。</summary>
 public sealed class CapturePayload
 {
+    public string? Type { get; set; }
     public string? PageId { get; set; }
     public Operation? Operation { get; set; }
+    public string? Name { get; set; }
+    public string? Payload { get; set; }
+    public string? Kind { get; set; }
+    public string? Role { get; set; }
+    public string? Text { get; set; }
+    public string? Selector { get; set; }
+    public string? Value { get; set; }
 }

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Peapod.Core;
+using AwAUI.Imaging;
 using AwAUI.WebView;
 
 namespace Peapod;
@@ -17,6 +18,7 @@ public sealed class WebViewPageHost : IPageHost
     private readonly Action<string>? _onDomReady;
     private readonly Action<string, string, string>? _onMessage;
     private readonly Action<string>? _onStateChanged;
+    private readonly Action<string, string, string, string, string, string, string>? _onDialog;
     private readonly string? _profileDir;
     private bool _disposed;
 
@@ -25,7 +27,8 @@ public sealed class WebViewPageHost : IPageHost
         Action<string> onDomReady,
         Action<string, string, string> onMessage,
         Action<string>? onStateChanged = null,
-        Action<string, string, bool>? onNavStarted = null)
+        Action<string, string, bool>? onNavStarted = null,
+        Action<string, string, string, string, string, string, string>? onDialog = null)
     {
         _pageId = req.Page.Id;
         _origin = req.Origin;
@@ -34,6 +37,7 @@ public sealed class WebViewPageHost : IPageHost
         _onDomReady = onDomReady;
         _onMessage = onMessage;
         _onStateChanged = onStateChanged;
+        _onDialog = onDialog;
 
         var options = new WebViewCreationOptions
         {
@@ -64,6 +68,18 @@ public sealed class WebViewPageHost : IPageHost
 
         Controller = new WebViewController(options);
         Controller.AddPreloadScript(Scripts.CapturePreload(_pageId));
+        if (!string.IsNullOrWhiteSpace(req.Page.InjectJS))
+        {
+            Controller.AddPreloadScript(Scripts.InjectedPreload(_pageId, req.Page.InjectJS));
+        }
+        if (req.Request.PrimaryOnly && !req.Page.IsPrimary)
+        {
+            Controller.AddPreloadScript(Scripts.PrimaryOnlyGuard("仅主页面可操作 · Primary page only"));
+        }
+        if (req.Request.Record)
+        {
+            Controller.AddPreloadScript(Scripts.DialogPreload(_pageId));
+        }
         if (req.Request.Diagnostics)
         {
             Controller.AddPreloadScript(Scripts.DiagPreload());
@@ -103,11 +119,23 @@ public sealed class WebViewPageHost : IPageHost
         // 弹窗与权限提示一律拒绝：外站链接不拖走跟随页，页面也不能悄悄申请设备权限。
         Controller.NewWindowRequested += e => e.Handled = true;
         Controller.PermissionRequested += e => e.Decision = WebPermissionDecision.Deny;
+        Controller.ScriptDialogRequested += e =>
+        {
+            var kind = e.Kind switch
+            {
+                WebScriptDialogKind.Alert => "alert",
+                WebScriptDialogKind.Confirm => "confirm",
+                WebScriptDialogKind.Prompt => "prompt",
+                WebScriptDialogKind.BeforeUnload => "beforeunload",
+                _ => "alert",
+            };
+            _onDialog?.Invoke(_pageId, kind, string.Empty, e.Message ?? string.Empty, string.Empty, e.DefaultPromptText ?? string.Empty, _origin);
+        };
     }
 
     public WebViewController Controller { get; }
 
-    /// <summary>由应用层注入的截图实现（屏幕区域抓取）。</summary>
+    /// <summary>原生快照不可用时的屏幕区域抓取兜底（见 PlatformCapture）。</summary>
     public Func<Task<byte[]?>>? CaptureOverride { get; set; }
 
     public Uri? InitialUri { get; init; }
@@ -201,7 +229,28 @@ public sealed class WebViewPageHost : IPageHost
 
     public async Task<byte[]?> CaptureAsync(CancellationToken ct)
     {
-        // 快照能力目前只有 macOS 后端提供（见 docs/BLOCKERS.md）；这里由平台截图服务接管。
+        // 优先使用 AwAUI 0.2.16+ 的原生 WebView 快照（Win32 WebView2 / Linux WebKitGTK / macOS WKWebView）：
+        // 不依赖窗口可见或被遮挡，也不会抓到叠在上面的其他窗口。失败时再退回屏幕区域抓取。
+        try
+        {
+            if ((Controller.Capabilities & WebViewCapabilities.SnapshotCapture) != 0)
+            {
+                using var bitmap = await Controller.CaptureSnapshotAsync(ct).ConfigureAwait(false);
+                if (bitmap is not null)
+                {
+                    return PngCodec.Encode(bitmap);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[{_pageId}] native snapshot failed: {ex.Message}");
+        }
+
         if (CaptureOverride is { } capture)
         {
             return await capture().ConfigureAwait(false);

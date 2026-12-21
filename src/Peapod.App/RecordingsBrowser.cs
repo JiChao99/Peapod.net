@@ -18,6 +18,7 @@ public sealed class RecordingSession
     public JsonNode? SessionJson { get; init; }
     public JsonNode? SummaryJson { get; init; }
     public IReadOnlyList<string> StepDirs { get; init; } = [];
+    public IReadOnlyList<JsonNode> Dialogs { get; init; } = [];
     public string ScriptPath => Path.Combine(Dir, "script.jsonl");
     public bool HasScript => File.Exists(ScriptPath);
 }
@@ -33,22 +34,6 @@ public sealed partial class RecordingsBrowser : Component
     public PeapodEngine Engine { get; set; } = new();
     public string Lang { get; set; } = "zh";
     public Action? OnClose { get; set; }
-
-    protected override bool PropsEqual(Component other)
-    {
-        if (other is not RecordingsBrowser o) return false;
-        return ReferenceEquals(Engine, o.Engine)
-            && EqualityComparer<string>.Default.Equals(Lang, o.Lang)
-            && EqualityComparer<Action?>.Default.Equals(OnClose, o.OnClose);
-    }
-
-    protected override void AdoptProps(Component other)
-    {
-        if (other is not RecordingsBrowser o) return;
-        Engine = o.Engine;
-        Lang = o.Lang;
-        OnClose = o.OnClose;
-    }
 
     private readonly State<int> _refresh = new(0);
     private readonly State<string?> _selected = new((string?)null);
@@ -92,6 +77,34 @@ public sealed partial class RecordingsBrowser : Component
             var steps = Directory.Exists(stepsDir)
                 ? Directory.GetDirectories(stepsDir).OrderBy(d => d, StringComparer.Ordinal).ToList()
                 : [];
+            var dialogs = new List<JsonNode>();
+            try
+            {
+                var dialogPath = Path.Combine(dir, "dialogs.jsonl");
+                if (File.Exists(dialogPath))
+                {
+                    foreach (var line in File.ReadLines(dialogPath))
+                    {
+                        if (string.IsNullOrWhiteSpace(line))
+                        {
+                            continue;
+                        }
+                        try
+                        {
+                            if (JsonNode.Parse(line) is { } node)
+                            {
+                                dialogs.Add(node);
+                            }
+                        }
+                        catch (JsonException)
+                        {
+                        }
+                    }
+                }
+            }
+            catch (IOException)
+            {
+            }
             sessions.Add(new RecordingSession
             {
                 Dir = dir,
@@ -99,6 +112,7 @@ public sealed partial class RecordingsBrowser : Component
                 SessionJson = session,
                 SummaryJson = summary,
                 StepDirs = steps,
+                Dialogs = dialogs,
             });
         }
         return sessions;
@@ -246,6 +260,57 @@ public sealed partial class RecordingsBrowser : Component
         {
             Style = "font-size:12px;color:var(--arc-text-muted);",
         });
+        if (session.Dialogs.Count > 0)
+        {
+            children.Add(new Text(Tr("rec.dialogs", session.Dialogs.Count))
+            {
+                Style = "font-size:12px;color:var(--arc-text-muted);margin-top:6px;",
+            });
+            foreach (var dialog in session.Dialogs)
+            {
+                var kind = dialog["kind"]?.GetValue<string>() ?? "dialog";
+                var pageName = dialog["pageName"]?.GetValue<string>() ?? "";
+                var text = dialog["text"]?.GetValue<string>() ?? "";
+                var value = dialog["value"]?.GetValue<string>() ?? "";
+                var shot = dialog["shot"]?.GetValue<string>() ?? "";
+                var skipped = dialog["shotSkipped"]?.GetValue<string>() ?? "";
+                var shotPath = shot.Length > 0 ? Path.Combine(session.Dir, shot.Replace('/', Path.DirectorySeparatorChar)) : "";
+                var dialogChildren = new NodeList
+                {
+                    new Div
+                    {
+                        Style = "display:flex;align-items:center;gap:6px;",
+                        Children =
+                        [
+                            new Badge
+                            {
+                                Key = "dlg-" + (dialog["seq"]?.ToString() ?? text),
+                                Variant = BadgeVariant.Warning,
+                                Children = [new Text(kind)],
+                            },
+                            new Text(pageName) { Style = "font-size:11px;color:var(--arc-text-muted);" },
+                        ],
+                    },
+                    new Text(text.Length > 0 ? text : value)
+                    {
+                        Style = "font-size:12px;word-break:break-word;",
+                    },
+                };
+                if (shotPath.Length > 0 && File.Exists(shotPath))
+                {
+                    dialogChildren.Add(new Image { Source = shotPath, Alt = kind, Width = 168 });
+                }
+                else if (skipped.Length > 0)
+                {
+                    dialogChildren.Add(new Text(skipped) { Style = "font-size:11px;color:var(--arc-text-muted);" });
+                }
+                children.Add(new Div
+                {
+                    Style = "margin:6px 0;padding:8px;border:1px solid var(--arc-border);border-radius:10px;background-color:var(--arc-surface);display:flex;flex-direction:column;gap:4px;",
+                    Children = dialogChildren,
+                });
+            }
+        }
 
         var buttons = new Div
         {
@@ -370,6 +435,30 @@ public sealed partial class RecordingsBrowser : Component
             tr("rec.report.generated", DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")))).Append("</p>");
         html.Append("<p>").Append(System.Net.WebUtility.HtmlEncode(session.Name)).Append("</p>");
 
+        if (session.Dialogs.Count > 0)
+        {
+            html.Append("<h2>").Append(System.Net.WebUtility.HtmlEncode(tr("rec.dialogs", session.Dialogs.Count))).Append("</h2>");
+            foreach (var dialog in session.Dialogs)
+            {
+                var kind = dialog["kind"]?.GetValue<string>() ?? "dialog";
+                var pageName = dialog["pageName"]?.GetValue<string>() ?? "";
+                var text = dialog["text"]?.GetValue<string>() ?? "";
+                var value = dialog["value"]?.GetValue<string>() ?? "";
+                var shot = dialog["shot"]?.GetValue<string>() ?? "";
+                html.Append("<div class=\"step\"><strong>").Append(System.Net.WebUtility.HtmlEncode(kind + " · " + pageName))
+                    .Append("</strong><p>").Append(System.Net.WebUtility.HtmlEncode(text.Length > 0 ? text : value)).Append("</p>");
+                if (shot.Length > 0)
+                {
+                    var shotPath = Path.Combine(session.Dir, shot.Replace('/', Path.DirectorySeparatorChar));
+                    if (File.Exists(shotPath))
+                    {
+                        html.Append("<img alt=\"").Append(System.Net.WebUtility.HtmlEncode(kind)).Append("\" src=\"data:image/png;base64,")
+                            .Append(Convert.ToBase64String(File.ReadAllBytes(shotPath))).Append("\">");
+                    }
+                }
+                html.Append("</div>");
+            }
+        }
         foreach (var stepDir in session.StepDirs)
         {
             html.Append("<div class=\"step\"><strong>#").Append(System.Net.WebUtility.HtmlEncode(Path.GetFileName(stepDir)))

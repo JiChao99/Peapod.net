@@ -87,11 +87,13 @@ public sealed partial class PeapodEngine
             MarkNavCommittedLocked(p, url);
             p.Url = url;
             p.HttpStatus = httpStatus ?? 0;
+            p.NavWarning = _navPolicy.ForUrl(url);
             p.NavSignal.Writer.TryWrite(true);
             MarkNavSucceededLocked(p);
 
             if (p.IsPrimary)
             {
+                RecordFlowNavigationLocked(url);
                 // 导航开始时已经跟随过就不再重复；这里兑底重定向落地与未发 NavigationStarting 的后端。
                 if (!string.Equals(p.FollowedAt, url, StringComparison.Ordinal))
                 {
@@ -333,7 +335,7 @@ public sealed partial class PeapodEngine
         {
             p.NavPendingAt = DateTime.UtcNow;
         }
-        if (!p.Queue.Writer.TryWrite(op))
+        if (!p.Queue.Push(op))
         {
             // 队列满：丢弃而不是阻塞捕获路径。
         }
@@ -343,18 +345,27 @@ public sealed partial class PeapodEngine
 
     private async Task ReplayWorkerAsync(PageRecord p)
     {
-        var reader = p.Queue.Reader;
-        while (await reader.WaitToReadAsync().ConfigureAwait(false))
+        while (true)
         {
-            while (reader.TryRead(out var op))
+            Operation? op;
+            try
             {
-                if (op.Type == Operation.NavBarrier)
-                {
-                    await ApplyNavBarrierAsync(p).ConfigureAwait(false);
-                    continue;
-                }
-                await ReplayOnceAsync(p, op).ConfigureAwait(false);
+                op = await p.Queue.PopAsync().ConfigureAwait(false);
             }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            if (op is null)
+            {
+                return;
+            }
+            if (op.Type == Operation.NavBarrier)
+            {
+                await ApplyNavBarrierAsync(p).ConfigureAwait(false);
+                continue;
+            }
+            await ReplayOnceAsync(p, op).ConfigureAwait(false);
         }
     }
 
@@ -436,7 +447,7 @@ public sealed partial class PeapodEngine
     /// </summary>
     internal string ReconcileNavLocked(PageRecord p, bool navigating)
     {
-        if (p.Closed || !p.SyncOn || p.Status == "paused" || p.Replaying || p.Queue.Reader.Count > 0)
+        if (p.Closed || !p.SyncOn || p.Status == "paused" || p.Replaying || p.Queue.Count > 0)
         {
             return string.Empty;
         }
@@ -640,10 +651,10 @@ public sealed partial class PeapodEngine
                 f.PendingNav = string.Empty;
                 continue;
             }
-            if (f.Queue.Reader.Count > 0 || f.Replaying || DateTime.UtcNow - f.NavPendingAt < NavFollowGrace)
+            if (f.Queue.Count > 0 || f.Replaying || DateTime.UtcNow - f.NavPendingAt < NavFollowGrace)
             {
                 f.PendingNav = target;
-                f.Queue.Writer.TryWrite(new Operation { Type = Operation.NavBarrier });
+                f.Queue.Push(new Operation { Type = Operation.NavBarrier });
                 continue;
             }
             if (target == f.Url)

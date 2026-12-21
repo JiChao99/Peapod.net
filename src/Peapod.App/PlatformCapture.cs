@@ -8,9 +8,9 @@ using Peapod.Core;
 namespace Peapod;
 
 /// <summary>
-/// 页面截图服务。AwAUI 0.2.16+ 已在 Win32/Linux/macOS 提供原生快照能力，但 Peapod 当前仍保留
-/// “抓取屏幕上的原生窗口区域再裁剪”的回退实现（Linux: X11 XGetImage；Windows: GDI BitBlt），
-/// 后续可直接切换为 WebViewController.CaptureSnapshotAsync。详见 docs/BLOCKERS.md。
+/// 页面截图兜底服务：AwAUI 0.2.16+ 的 WebViewController.CaptureSnapshotAsync 是首选实现（见 WebViewPageHost），
+/// 这里仅在原生快照不可用或失败时抓取屏幕上的原生窗口区域再裁剪（Linux: X11 XGetImage；Windows: GDI BitBlt）。
+/// macOS 没有屏幕抓取兜底，直接依赖原生快照。详见 docs/BLOCKERS.md。
 /// </summary>
 public static class PlatformCapture
 {

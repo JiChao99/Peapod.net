@@ -64,4 +64,16 @@ internal static class Ui
         Style = $"display:inline-flex;align-items:center;flex:0 0 auto;{(color is null ? "" : "color:" + color + ";")}",
         Children = [new Icon(icon) { Size = size }],
     };
+
+    /// <summary>把后台任务结果切回 UI 线程再写 State。</summary>
+    public static void OnUi(Component component, Action action)
+    {
+        var dispatcher = component.Root?.Host?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+        {
+            action();
+            return;
+        }
+        dispatcher.Post(action);
+    }
 }

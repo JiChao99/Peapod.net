@@ -47,6 +47,12 @@ public sealed class PageRecord
     public string Base { get; set; } = string.Empty;
     public double ResW { get; set; }
     public double ResH { get; set; }
+    public double CanvasX { get; set; }
+    public double CanvasY { get; set; }
+    public double CanvasW { get; set; }
+    public string InjectJS { get; set; } = string.Empty;
+    public bool Diagnostics { get; set; }
+    public readonly List<InjectedEvent> InjectedEvents = [];
     public IPageHost? Host;
     /// <summary>loading | ready | error | closed | paused</summary>
     public string Status { get; set; } = "loading";
@@ -55,10 +61,10 @@ public sealed class PageRecord
     public bool Closed { get; set; }
     public SyncError? LastError;
     public NavFailure? NavError;
+    public NavigationWarning? NavWarning;
     /// <summary>本次加载尝试已失败；Linux WebKitGTK 在 load-failed 后仍会发 FINISHED，靠它避免误判成功。</summary>
     public bool NavFailed;
-    public readonly Channel<Operation> Queue = Channel.CreateBounded<Operation>(
-        new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.Wait });
+    public readonly OperationQueue Queue;
     public readonly Channel<bool> NavSignal = Channel.CreateBounded<bool>(
         new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropWrite });
     /// <summary>已入队“可能引发导航”的操作的时刻；导航跟随据此让该页自己导航。</summary>
@@ -71,6 +77,15 @@ public sealed class PageRecord
     /// <summary>宿主侧最近一次导航的 HTTP 状态码（页内 responseStatus 不可用时兜底）。</summary>
     public int HttpStatus;
     public CaptureFlight? Capture;
+
+    public PageRecord(TimeSpan syncDelay)
+    {
+        Queue = new OperationQueue(syncDelay);
+    }
+
+    public PageRecord() : this(TimeSpan.Zero)
+    {
+    }
 }
 
 /// <summary>一次进行中的截图：并发调用合并到同一个 flight 上。</summary>
@@ -79,6 +94,12 @@ public sealed class CaptureFlight
     public readonly TaskCompletionSource<(byte[]? Png, Exception? Err)> Result =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 }
+
+/// <summary>注入脚本通过 window.peapod.emit 上报的受限事件。</summary>
+public sealed record InjectedEvent(
+    [property: System.Text.Json.Serialization.JsonPropertyName("at")] string At,
+    [property: System.Text.Json.Serialization.JsonPropertyName("name")] string Name,
+    [property: System.Text.Json.Serialization.JsonPropertyName("payload")] string Payload);
 
 /// <summary>
 /// 任务状态机：多页创建、主页面操作广播、导航跟随、同步回放、录制与回放、批量截图。
@@ -117,6 +138,80 @@ public sealed partial class PeapodEngine
 
     private string _lang = I18n.DefaultLang;
     private string _langPublished = I18n.DefaultLang;
+    private NavigationPolicy _navPolicy = NavigationPolicy.Default;
+    public bool McpWarnPrivate { get; private set; } = true;
+    public string McpPrivateAllowlist { get; private set; } = string.Empty;
+
+    private readonly List<McpCallEntry> _mcpCalls = [];
+    private readonly object _mcpCallsGate = new();
+
+    public void RecordMcpCall(string name, bool ok, string detail)
+    {
+        var clipped = (detail ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ');
+        if (clipped.Length > 160)
+        {
+            clipped = clipped[..160];
+        }
+        lock (_mcpCallsGate)
+        {
+            _mcpCalls.Add(new McpCallEntry(
+                DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                name, ok, clipped));
+            if (_mcpCalls.Count > 20)
+            {
+                _mcpCalls.RemoveRange(0, _mcpCalls.Count - 20);
+            }
+        }
+        PushState();
+    }
+
+    public List<McpCallEntry> McpCallsSnapshot()
+    {
+        lock (_mcpCallsGate)
+        {
+            return _mcpCalls.ToList();
+        }
+    }
+
+    public void SetNavigationPolicy(bool warnPrivate, string? allowlist)
+    {
+        var normalized = (allowlist ?? string.Empty).Trim();
+        var policy = new NavigationPolicy(warnPrivate, NavigationPolicy.NormalizeAllowlist(normalized));
+        lock (_mu)
+        {
+            McpWarnPrivate = warnPrivate;
+            McpPrivateAllowlist = normalized;
+            _navPolicy = policy;
+            foreach (var p in _pages.Values)
+            {
+                if (!p.Closed)
+                {
+                    p.NavWarning = policy.ForUrl(p.Url);
+                }
+            }
+        }
+        PushState();
+    }
+
+    public List<NavigationWarning> WarningsForUrls(IEnumerable<string> urls)
+    {
+        NavigationPolicy policy;
+        lock (_mu)
+        {
+            policy = _navPolicy;
+        }
+        var output = new List<NavigationWarning>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var url in urls)
+        {
+            var warning = policy.ForUrl(url);
+            if (warning is not null && seen.Add(warning.Url + "|" + warning.Host + "|" + warning.Reason))
+            {
+                output.Add(warning);
+            }
+        }
+        return output;
+    }
     /// <summary>最近一次成功建页用的请求，供 session.json 使用。</summary>
     private StartRequest? _lastRequest;
 
@@ -132,6 +227,9 @@ public sealed partial class PeapodEngine
     public string UaCustom { get; set; } = string.Empty;
     public bool ShareStorage { get; set; }
     public bool Record { get; set; }
+    public bool PrimaryOnly { get; set; }
+    public bool Diagnostics { get; set; }
+    public string SyncDelay { get; set; } = "100";
     public string ThemeMode { get; set; } = "system";
     public string ScalePct { get; set; } = "100";
     public string ShotName { get; set; } = string.Empty;
@@ -241,6 +339,19 @@ public sealed partial class PeapodEngine
         return i == 0 ? Tr("ui.page.primary") : Tr("ui.page.n", i + 1);
     }
 
+    public const int MaxInjectJSBytes = 64 << 10;
+    public static readonly string[] SyncDelayOptions = ["0", "100", "250", "500"];
+
+    /// <summary>把表单里的同步节奏选择解析为毫秒；非法值回落到默认 100ms。</summary>
+    public static int ParseSyncDelay(string? value)
+    {
+        if (int.TryParse(value, out var ms))
+        {
+            return Math.Clamp(ms, 0, 2000);
+        }
+        return 100;
+    }
+
     /// <summary>分辨率夹到 200–3840，未设置时回落到预设值。</summary>
     public static double ClampRes(double v, double fallback)
     {
@@ -338,7 +449,13 @@ public sealed partial class PeapodEngine
                     return (new StartRequest(), Tr("err.pageURL", CfgName(cfg, i), err));
                 }
             }
-            pages.Add(new ResolvedPage(CfgName(cfg, i), raw, bas, ClampRes(cfg.ResW, ResW), ClampRes(cfg.ResH, ResH)));
+            var injectJS = cfg.InjectJS ?? string.Empty;
+            if (System.Text.Encoding.UTF8.GetByteCount(injectJS) > MaxInjectJSBytes)
+            {
+                return (new StartRequest(), Tr("err.injectTooLong", MaxInjectJSBytes));
+            }
+            pages.Add(new ResolvedPage(CfgName(cfg, i), raw, bas, ClampRes(cfg.ResW, ResW), ClampRes(cfg.ResH, ResH), injectJS,
+                cfg.CanvasX, cfg.CanvasY, cfg.CanvasW));
         }
         var req = new StartRequest
         {
@@ -347,6 +464,9 @@ public sealed partial class PeapodEngine
             ViewMode = ViewMode,
             UserAgent = UserAgents.Resolve(UaPreset, UaCustom, ViewMode),
             Record = Record,
+            PrimaryOnly = PrimaryOnly,
+            Diagnostics = Diagnostics,
+            SyncDelayMs = ParseSyncDelay(SyncDelay),
         };
         return (req, null);
     }
@@ -380,7 +500,9 @@ public sealed partial class PeapodEngine
         if (launchErr is not null)
         {
             SetNotice(launchErr);
+            return;
         }
+        RememberRecentTask();
     }
 
     /// <summary>开始一个已解析的请求：标记 starting 并倒计时后建页。面板与 MCP 共用。</summary>
@@ -568,6 +690,7 @@ public sealed partial class PeapodEngine
             // 显式导航与 reloadPage 一样覆盖待处理的跟随目的地。
             p.PendingNav = string.Empty;
             p.NavPendingAt = default;
+            p.NavWarning = _navPolicy.ForUrl(url);
             host = p.Host;
         }
         if (host is null)
@@ -609,6 +732,7 @@ public sealed partial class PeapodEngine
             }).ConfigureAwait(false);
         }
 
+        var canvasDefaults = CanvasDefaultLayouts(req);
         for (var i = 0; i < req.Pages.Count; i++)
         {
             lock (_mu)
@@ -621,7 +745,8 @@ public sealed partial class PeapodEngine
             }
             var rp = req.Pages[i];
             var id = "p" + (i + 1).ToString(CultureInfo.InvariantCulture);
-            var page = new PageRecord
+            var layout = canvasDefaults[i];
+            var page = new PageRecord(TimeSpan.FromMilliseconds(req.SyncDelayMs))
             {
                 Id = id,
                 Name = rp.Name,
@@ -629,10 +754,19 @@ public sealed partial class PeapodEngine
                 Base = rp.Base,
                 ResW = rp.ResW,
                 ResH = rp.ResH,
+                CanvasX = layout.X,
+                CanvasY = layout.Y,
+                CanvasW = layout.W,
                 Status = "loading",
                 SyncOn = true,
                 IsPrimary = i == 0,
+                InjectJS = rp.InjectJS,
+                Diagnostics = req.Diagnostics,
             };
+            lock (_mu)
+            {
+                page.NavWarning = _navPolicy.ForUrl(rp.Url);
+            }
 
             IPageHost? host = null;
             try
@@ -681,6 +815,12 @@ public sealed partial class PeapodEngine
                 {
                     _primaryId = id;
                 }
+                if (i < Configs.Count && req.ViewMode == "free")
+                {
+                    Configs[i].CanvasX = page.CanvasX;
+                    Configs[i].CanvasY = page.CanvasY;
+                    Configs[i].CanvasW = page.CanvasW;
+                }
             }
             _ = ReplayWorkerAsync(page);
         }
@@ -720,7 +860,7 @@ public sealed partial class PeapodEngine
                 if (!p.Closed)
                 {
                     p.Closed = true;
-                    p.Queue.Writer.TryComplete();
+                    p.Queue.Close();
                 }
             }
             if (p.Host is not null)
@@ -789,6 +929,8 @@ public sealed partial class PeapodEngine
                 ActiveId = _activeId,
                 Message = _message,
                 Notice = _notice,
+                PrimaryOnly = _lastRequest?.PrimaryOnly ?? PrimaryOnly,
+                SyncDelayMs = _lastRequest?.SyncDelayMs ?? ParseSyncDelay(SyncDelay),
                 Pages = new List<PageState>(_order.Count),
                 Errors = [],
             };
@@ -800,7 +942,8 @@ public sealed partial class PeapodEngine
                     continue;
                 }
                 pages.Add(p);
-                st.Pages.Add(new PageState(p.Id, p.Name, p.Url, p.Status, p.SyncOn, p.IsPrimary, p.LastError, p.NavError));
+                var warnings = p.NavWarning is null ? null : new List<NavigationWarning> { p.NavWarning };
+                st.Pages.Add(new PageState(p.Id, p.Name, p.Url, p.Status, p.SyncOn, p.IsPrimary, p.LastError, p.NavError, warnings));
                 if (p.LastError is not null)
                 {
                     st.Errors.Add(p.LastError);
@@ -896,6 +1039,8 @@ public sealed partial class PeapodEngine
                 userAgent = req.UserAgent,
                 shareStorage = req.ShareStorage,
                 diagnostics = req.Diagnostics,
+                primaryOnly = req.PrimaryOnly,
+                syncDelayMs = req.SyncDelayMs,
                 pages = pageList,
             };
         }

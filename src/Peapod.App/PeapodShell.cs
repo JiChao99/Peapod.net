@@ -11,28 +11,97 @@ namespace Peapod;
 public sealed partial class PeapodShell : Component
 {
     private readonly State<int> _rev = new(0);
-    private readonly State<string> _lang = new(I18n.DefaultLang);
-    /// <summary>主题模式：system | light | dark（与 Go 版 themeMode 一致）。</summary>
-    private readonly State<string> _themeMode = new("system");
+    private readonly State<string> _lang;
+    private readonly State<string> _themeMode;
     /// <summary>系统当前的深浅外观（仅在 themeMode=system 时生效）。</summary>
     private readonly State<bool> _systemDark = new(false);
     private IAppearancePreference? _appearance;
     private readonly State<bool> _showRecordings = new(false);
+    private readonly State<string?> _panel = new((string?)null);
+    private readonly State<bool> _showSettings = new(false);
     private AppServices? _services;
     private bool _subscribed;
+    private string _scalePct = "100";
     private int _refreshPending;
+    private string _defaultViewMode = "desktop";
+    private bool _defaultShareStorage;
+    private bool _defaultRecord;
+    private bool _defaultPrimaryOnly;
+    private bool _defaultDiagnostics;
+    private string _defaultSyncDelay = "100";
+    private bool _mcpWarnPrivate = true;
+    private string _mcpAllowlist = string.Empty;
+    private bool _defaultsApplied;
+
+    public PeapodShell()
+    {
+        // 在构造阶段读取偏好，避免首帧 Build 里写 State 触发 AW1005 与额外重建。
+        var lang = LoadPreference("language", I18n.DefaultLang);
+        if (Array.IndexOf(I18n.Languages, lang) < 0)
+        {
+            lang = I18n.DefaultLang;
+        }
+        var theme = LoadPreference("theme", "system");
+        if (theme is not ("system" or "light" or "dark"))
+        {
+            theme = "system";
+        }
+        var scale = LoadPreference("scale", "100");
+        if (scale is not ("100" or "125" or "150"))
+        {
+            scale = "100";
+        }
+        _lang = new(lang);
+        _themeMode = new(theme);
+        _scalePct = scale;
+        var viewMode = LoadPreference("defaults.viewMode", "desktop");
+        _defaultViewMode = viewMode is "mobile" or "free" ? viewMode : "desktop";
+        _defaultShareStorage = LoadPreference("defaults.shareStorage", "false") == "true";
+        _defaultRecord = LoadPreference("defaults.record", "false") == "true";
+        _defaultPrimaryOnly = LoadPreference("defaults.primaryOnly", "false") == "true";
+        _defaultDiagnostics = LoadPreference("defaults.diagnostics", "false") == "true";
+        var syncDelay = LoadPreference("defaults.syncDelay", "100");
+        _defaultSyncDelay = PeapodEngine.SyncDelayOptions.Contains(syncDelay) ? syncDelay : "100";
+        _mcpWarnPrivate = LoadPreference("mcp.warnPrivate", "true") != "false";
+        _mcpAllowlist = LoadPreference("mcp.allowlist", string.Empty);
+    }
+
+    private void ApplyDefaultsToEngine(PeapodEngine engine)
+    {
+        if (_defaultsApplied)
+        {
+            return;
+        }
+        _defaultsApplied = true;
+        engine.ViewMode = _defaultViewMode;
+        engine.LastViewMode = _defaultViewMode;
+        engine.ResW = _defaultViewMode == "mobile" ? 390 : 1280;
+        engine.ResH = _defaultViewMode == "mobile" ? 844 : 800;
+        foreach (var cfg in engine.Configs)
+        {
+            if (cfg.ResW == 1280 && cfg.ResH == 800)
+            {
+                cfg.ResW = engine.ResW;
+                cfg.ResH = engine.ResH;
+            }
+        }
+        engine.ShareStorage = _defaultShareStorage;
+        engine.Record = _defaultRecord;
+        engine.PrimaryOnly = _defaultPrimaryOnly;
+        engine.Diagnostics = _defaultDiagnostics;
+        engine.SyncDelay = _defaultSyncDelay;
+        engine.SetNavigationPolicy(_mcpWarnPrivate, _mcpAllowlist);
+    }
 
     public AppServices? Services { get; set; }
 
-    protected override bool PropsEqual(Component other)
-    {
-        if (other is not PeapodShell o) return false;
-        return EqualityComparer<AppServices?>.Default.Equals(Services, o.Services);
-    }
-
+    // PropsEqual 由 AwAUI.Generators 生成；AdoptProps 需要额外维护引擎事件订阅，因此保留自定义实现。
     protected override void AdoptProps(Component other)
     {
-        if (other is not PeapodShell o || ReferenceEquals(Services, o.Services)) return;
+        if (other is not PeapodShell o || ReferenceEquals(Services, o.Services))
+        {
+            return;
+        }
         if (_subscribed && _services is not null)
         {
             _services.Engine.Changed -= OnEngineChanged;
@@ -45,7 +114,88 @@ public sealed partial class PeapodShell : Component
             _services.Engine.Changed += OnEngineChanged;
             _subscribed = true;
             _services.Engine.SetLang(_lang.Value);
+            _services.Engine.ScalePct = _scalePct;
+            _services.Engine.ThemeMode = _themeMode.Value;
+            ApplyDefaultsToEngine(_services.Engine);
         }
+    }
+
+    private static PreferencesStore? TryPreferences()
+    {
+        try
+        {
+            return DesktopServices.Preferences;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string LoadPreference(string key, string fallback)
+    {
+        try
+        {
+            return DesktopServices.Preferences.GetString(key, fallback) ?? fallback;
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    private void PersistAppearance()
+    {
+        if (TryPreferences() is not { } prefs)
+        {
+            return;
+        }
+        try
+        {
+            if (!string.Equals(prefs.GetString("language"), _lang.Value, StringComparison.Ordinal))
+            {
+                prefs.SetString("language", _lang.Value);
+            }
+            if (!string.Equals(prefs.GetString("theme"), _themeMode.Value, StringComparison.Ordinal))
+            {
+                prefs.SetString("theme", _themeMode.Value);
+            }
+            if (!string.Equals(prefs.GetString("scale"), _scalePct, StringComparison.Ordinal))
+            {
+                prefs.SetString("scale", _scalePct);
+            }
+        }
+        catch
+        {
+            // 偏好写入失败不影响当前会话。
+        }
+    }
+
+    /// <summary>AwAUI 0.2.20+ 的 UIHost.ContentScale 提供整界面缩放（对应 Go 版 100/125/150%）。</summary>
+    private void ApplyUiScale()
+    {
+        var host = Root?.Host;
+        if (host is null)
+        {
+            return;
+        }
+        host.SetContentScale(int.TryParse(_scalePct, out var pct) ? pct / 100.0 : 1.0);
+    }
+
+    private void ChangeScale(string pct)
+    {
+        if (pct is not ("100" or "125" or "150"))
+        {
+            pct = "100";
+        }
+        _scalePct = pct;
+        if (_services is not null)
+        {
+            _services.Engine.ScalePct = pct;
+        }
+        ApplyUiScale();
+        PersistAppearance();
+        _rev.Value++;
     }
 
     protected override void OnMount()
@@ -55,6 +205,7 @@ public sealed partial class PeapodShell : Component
         {
             AppServices.UiDispatcher = root.Host?.Dispatcher;
             ArcTheme.Attach(root);
+            ApplyUiScale();
             // 系统深浅外观：框架提供 IAppearancePreference（Win32/macOS 有，无时保持浅色）。
             if (root.Host?.Window.GetFeature<IAppearancePreference>() is { } appearance)
             {
@@ -129,6 +280,9 @@ public sealed partial class PeapodShell : Component
         _services.Engine.Changed += OnEngineChanged;
         _subscribed = true;
         _services.Engine.SetLang(_lang.Value);
+        _services.Engine.ScalePct = _scalePct;
+        _services.Engine.ThemeMode = _themeMode.Value;
+        ApplyDefaultsToEngine(_services.Engine);
         return _services;
     }
 
@@ -169,6 +323,8 @@ public sealed partial class PeapodShell : Component
     protected override Node Build()
     {
         _ = _rev.Value;
+        _ = _panel.Value;
+        _ = _showSettings.Value;
         if (EnsureServices() is not { } services)
         {
             return new Text("Peapod: services unavailable");
@@ -186,6 +342,11 @@ public sealed partial class PeapodShell : Component
             Lang = lang,
             OnSelect = engine.SetActive,
             OnToggleRecordings = () => _showRecordings.Value = !_showRecordings.Value,
+            OnOpenPanel = p =>
+            {
+                _showRecordings.Value = false;
+                _panel.Value = p;
+            },
         };
 
         var body = new Div
@@ -201,6 +362,7 @@ public sealed partial class PeapodShell : Component
                     OnStart = engine.StartTask,
                     OnStop = () => engine.StopTask(),
                     OnCancelStart = engine.CancelStart,
+                    OnScaleChange = ChangeScale,
                     Changed = () => _rev.Value++,
                 },
                 stage,
@@ -212,6 +374,33 @@ public sealed partial class PeapodShell : Component
                         OnClose = () => _showRecordings.Value = false,
                     }
                     : new Div(),
+                _panel.Value switch
+                {
+                    "verify" => new VerificationPanel
+                    {
+                        Engine = engine,
+                        Lang = lang,
+                        OnClose = () => _panel.Value = null,
+                    },
+                    "pagediff" => new PageDiffPanel
+                    {
+                        Engine = engine,
+                        Lang = lang,
+                        OnClose = () => _panel.Value = null,
+                    },
+                    "flow" => new FlowPanel
+                    {
+                        Engine = engine,
+                        Lang = lang,
+                        OnClose = () => _panel.Value = null,
+                    },
+                    "evidence" => new EvidencePanel
+                    {
+                        Lang = lang,
+                        OnClose = () => _panel.Value = null,
+                    },
+                    _ => new Div(),
+                },
             ],
         };
 
@@ -250,20 +439,111 @@ public sealed partial class PeapodShell : Component
                     {
                         _lang.Value = v;
                         engine.SetLang(v);
+                        PersistAppearance();
                         _rev.Value++;
                     },
                     OnCycleTheme = () =>
                     {
                         _themeMode.Value = NextThemeMode(_themeMode.Value);
+                        engine.ThemeMode = _themeMode.Value;
                         ApplyTheme();
+                        PersistAppearance();
                         _rev.Value++;
                     },
                     OnToggleRecordings = () => _showRecordings.Value = !_showRecordings.Value,
+                    OnOpenSettings = () => _showSettings.Value = true,
                 },
                 body,
                 statusBar,
+                _showSettings.Value
+                    ? new SettingsDialog
+                    {
+                        Lang = lang,
+                        Theme = _themeMode.Value,
+                        Scale = _scalePct,
+                        ViewMode = engine.ViewMode,
+                        ShareStorage = engine.ShareStorage,
+                        Record = engine.Record,
+                        PrimaryOnly = engine.PrimaryOnly,
+                        Diagnostics = engine.Diagnostics,
+                        SyncDelay = engine.SyncDelay,
+                        McpWarnPrivate = engine.McpWarnPrivate,
+                        McpAllowlist = engine.McpPrivateAllowlist,
+                        OnClose = () => _showSettings.Value = false,
+                        OnSave = SaveSettings,
+                    }
+                    : new Div(),
             ],
         };
+    }
+
+    private void SaveSettings(SettingsValues v)
+    {
+        if (_services is not { } services)
+        {
+            return;
+        }
+        var engine = services.Engine;
+        _lang.Value = Array.IndexOf(I18n.Languages, v.Lang) >= 0 ? v.Lang : I18n.DefaultLang;
+        _themeMode.Value = v.Theme is "system" or "light" or "dark" ? v.Theme : "system";
+        _scalePct = v.Scale is "100" or "125" or "150" ? v.Scale : "100";
+        _defaultViewMode = v.ViewMode is "mobile" or "free" ? v.ViewMode : "desktop";
+        _defaultShareStorage = v.ShareStorage;
+        _defaultRecord = v.Record;
+        _defaultPrimaryOnly = v.PrimaryOnly;
+        _defaultDiagnostics = v.Diagnostics;
+        _defaultSyncDelay = PeapodEngine.SyncDelayOptions.Contains(v.SyncDelay) ? v.SyncDelay : "100";
+        _mcpWarnPrivate = v.McpWarnPrivate;
+        _mcpAllowlist = v.McpAllowlist ?? string.Empty;
+        engine.SetLang(_lang.Value);
+        engine.ScalePct = _scalePct;
+        engine.ThemeMode = _themeMode.Value;
+        engine.ViewMode = _defaultViewMode;
+        engine.LastViewMode = _defaultViewMode;
+        engine.ResW = _defaultViewMode == "mobile" ? 390 : 1280;
+        engine.ResH = _defaultViewMode == "mobile" ? 844 : 800;
+        foreach (var cfg in engine.Configs)
+        {
+            cfg.ResW = engine.ResW;
+            cfg.ResH = engine.ResH;
+        }
+        engine.ShareStorage = _defaultShareStorage;
+        engine.Record = _defaultRecord;
+        engine.PrimaryOnly = _defaultPrimaryOnly;
+        engine.Diagnostics = _defaultDiagnostics;
+        engine.SyncDelay = _defaultSyncDelay;
+        engine.SetNavigationPolicy(_mcpWarnPrivate, _mcpAllowlist);
+        ApplyTheme();
+        ApplyUiScale();
+        PersistSettings(v);
+        engine.SetNotice(I18n.Tr(_lang.Value, "notice.settingsSaved"));
+        _showSettings.Value = false;
+        _rev.Value++;
+    }
+
+    private void PersistSettings(SettingsValues v)
+    {
+        if (TryPreferences() is not { } prefs)
+        {
+            return;
+        }
+        try
+        {
+            prefs.SetString("language", _lang.Value);
+            prefs.SetString("theme", _themeMode.Value);
+            prefs.SetString("scale", _scalePct);
+            prefs.SetString("defaults.viewMode", _defaultViewMode);
+            prefs.SetString("defaults.shareStorage", _defaultShareStorage ? "true" : "false");
+            prefs.SetString("defaults.record", _defaultRecord ? "true" : "false");
+            prefs.SetString("defaults.primaryOnly", _defaultPrimaryOnly ? "true" : "false");
+            prefs.SetString("defaults.diagnostics", _defaultDiagnostics ? "true" : "false");
+            prefs.SetString("defaults.syncDelay", _defaultSyncDelay);
+            prefs.SetString("mcp.warnPrivate", _mcpWarnPrivate ? "true" : "false");
+            prefs.SetString("mcp.allowlist", _mcpAllowlist);
+        }
+        catch
+        {
+        }
     }
 
     private static string StatusKey(string status) => status switch
