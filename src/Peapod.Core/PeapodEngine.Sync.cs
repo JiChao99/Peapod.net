@@ -87,6 +87,7 @@ public sealed partial class PeapodEngine
             MarkNavCommittedLocked(p, url);
             p.Url = url;
             p.HttpStatus = httpStatus ?? 0;
+            p.NavWarning = _navPolicy.ForUrl(url);
             p.NavSignal.Writer.TryWrite(true);
             MarkNavSucceededLocked(p);
 

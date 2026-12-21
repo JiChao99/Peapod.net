@@ -130,9 +130,16 @@ public static class McpTools
                     return Error(err);
                 }
                 var launchErr = engine.Launch(req!);
-                return launchErr is null
-                    ? Text("{\"status\":\"starting\"}")
-                    : Error(launchErr);
+                if (launchErr is not null)
+                {
+                    return Error(launchErr);
+                }
+                var warnings = engine.WarningsForUrls(req!.Pages.Select(p => p.Url));
+                return Text(JsonSerializer.Serialize(new Dictionary<string, object>
+                {
+                    ["status"] = "starting",
+                    ["warnings"] = warnings,
+                }, Json.Compact));
             }
 
             case "peapod_stop":
@@ -145,7 +152,16 @@ public static class McpTools
             {
                 var url = args["url"]?.GetValue<string>() ?? string.Empty;
                 var err = engine.NavigatePage(PageId(args), url);
-                return err is null ? Text("{\"ok\":\"true\"}") : Error(err);
+                if (err is not null)
+                {
+                    return Error(err);
+                }
+                var warnings = engine.WarningsForUrls([url]);
+                return Text(JsonSerializer.Serialize(new Dictionary<string, object>
+                {
+                    ["ok"] = "true",
+                    ["warnings"] = warnings,
+                }, Json.Compact));
             }
 
             case "peapod_reload":

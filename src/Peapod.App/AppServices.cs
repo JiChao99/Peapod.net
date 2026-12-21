@@ -39,7 +39,8 @@ public sealed class AppServices : IDisposable
             onNavCompleted: (id, url, ok, err, status, platformError) => Engine.HandleNavigationCompleted(id, url, ok, err, status, platformError),
             onDomReady: id => Engine.HandleDomReady(id),
             onMessage: (id, origin, message) => OnGuestMessage(id, origin, message),
-            onNavStarted: (id, url, isRedirect) => Engine.HandleNavigationStarted(id, url, isRedirect))
+            onNavStarted: (id, url, isRedirect) => Engine.HandleNavigationStarted(id, url, isRedirect),
+            onDialog: (id, kind, role, text, selector, value, origin) => OnGuestDialog(id, origin, kind, role, text, selector, value))
         {
             InitialUri = Uri.TryCreate(req.Page.Url, UriKind.Absolute, out var initial) ? initial : null,
         };
@@ -81,11 +82,26 @@ public sealed class AppServices : IDisposable
             }
             return;
         }
+        if (string.Equals(payload.Type, "dialog", StringComparison.Ordinal))
+        {
+            OnGuestDialog(pageId, origin, payload.Kind ?? "dialog", payload.Role ?? string.Empty, payload.Text ?? string.Empty, payload.Selector ?? string.Empty, payload.Value ?? string.Empty);
+            return;
+        }
         if (payload.Operation is null)
         {
             return;
         }
         Engine.CaptureFromGuest(payload.PageId ?? pageId, origin, expected, payload.Operation);
+    }
+
+    private void OnGuestDialog(string pageId, string origin, string kind, string role, string text, string selector, string value)
+    {
+        string expected;
+        lock (_origins)
+        {
+            expected = _origins.GetValueOrDefault(pageId) ?? string.Empty;
+        }
+        Engine.HandleDialog(pageId, origin, expected, kind, role, text, selector, value);
     }
 
     private Task<byte[]?> CapturePageAsync(PageRecord page) =>
@@ -108,4 +124,9 @@ public sealed class CapturePayload
     public Operation? Operation { get; set; }
     public string? Name { get; set; }
     public string? Payload { get; set; }
+    public string? Kind { get; set; }
+    public string? Role { get; set; }
+    public string? Text { get; set; }
+    public string? Selector { get; set; }
+    public string? Value { get; set; }
 }

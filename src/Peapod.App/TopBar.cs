@@ -22,6 +22,7 @@ public sealed partial class TopBar : Component
     public Action<string>? OnLangChange { get; set; }
     public Action? OnCycleTheme { get; set; }
     public Action? OnToggleRecordings { get; set; }
+    public Action? OnOpenSettings { get; set; }
 
     private readonly State<int> _chromeRev = new(0);
 
@@ -132,6 +133,7 @@ public sealed partial class TopBar : Component
                     new Text(tr("ui.rec.toggle")),
                 ],
             },
+            Ui.IconButton(ArcIcons.Settings, tr("ui.settings"), _ => OnOpenSettings?.Invoke()),
         };
 
         var titleBar = new TitleBar

@@ -17,6 +17,39 @@ public sealed record ScriptLine(
 /// <summary>正在等待步骤截图的一次派发。</summary>
 public sealed record RecStep(int Seq, DateTime At, string Source, string Url, Operation Op);
 
+/// <summary>页面弹窗事件（DOM 弹窗/浮动提示或原生 alert/confirm/prompt）。</summary>
+public sealed class DialogEvent
+{
+    public int Seq { get; set; }
+    public DateTime At { get; set; }
+    public string PageId { get; set; } = string.Empty;
+    public string PageName { get; set; } = string.Empty;
+    public string PageUrl { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public string Role { get; set; } = string.Empty;
+    public string Text { get; set; } = string.Empty;
+    public string Selector { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+}
+
+public sealed class DialogLine
+{
+    public int Seq { get; set; }
+    public string At { get; set; } = string.Empty;
+    public string PageId { get; set; } = string.Empty;
+    public string PageName { get; set; } = string.Empty;
+    public string PageUrl { get; set; } = string.Empty;
+    public string Kind { get; set; } = string.Empty;
+    public string Role { get; set; } = string.Empty;
+    public string Text { get; set; } = string.Empty;
+    public string Selector { get; set; } = string.Empty;
+    public string Value { get; set; } = string.Empty;
+    public bool Native { get; set; }
+    public string Shot { get; set; } = string.Empty;
+    public string ShotError { get; set; } = string.Empty;
+    public string ShotSkipped { get; set; } = string.Empty;
+}
+
 /// <summary>
 /// 把一个任务的证据链写进会话目录：
 ///
@@ -42,8 +75,12 @@ public sealed class Recorder
     private readonly CancellationTokenSource _quit = new();
     private readonly Channel<RecStep> _steps = Channel.CreateBounded<RecStep>(
         new BoundedChannelOptions(RecordQueueSize) { FullMode = BoundedChannelFullMode.DropWrite });
+    private readonly Channel<DialogEvent> _dialogs = Channel.CreateBounded<DialogEvent>(
+        new BoundedChannelOptions(256) { FullMode = BoundedChannelFullMode.DropWrite });
     private StreamWriter? _script;
+    private StreamWriter? _dialogScript;
     private readonly object _statGate = new();
+    private volatile bool _stopping;
 
     public Recorder(
         PeapodEngine app,
@@ -63,6 +100,15 @@ public sealed class Recorder
         _notice = notice;
         var path = Path.Combine(dir, "script.jsonl");
         _script = new StreamWriter(new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read), new UTF8Encoding(false));
+        try
+        {
+            var dialogPath = Path.Combine(dir, "dialogs.jsonl");
+            _dialogScript = new StreamWriter(new FileStream(dialogPath, FileMode.Create, FileAccess.Write, FileShare.Read), new UTF8Encoding(false));
+        }
+        catch (IOException)
+        {
+            _dialogScript = null;
+        }
         SessionError = WriteSessionJson(dir, taskId, app.BuildRecordingSession());
     }
 
@@ -75,6 +121,8 @@ public sealed class Recorder
     public int Seq;
 
     public long Dropped;
+    public long DialogDropped;
+    public int DialogSeq;
     public string? SessionError;
 
     private int _written;
@@ -82,7 +130,12 @@ public sealed class Recorder
     private int _captured;
     private int _saved;
     private int _failed;
+    private int _dialogSeen;
+    private int _dialogSaved;
+    private int _dialogFailed;
+    private int _dialogNative;
     private string? _writeError;
+    private string? _dialogError;
 
     public int Written { get { lock (_statGate) { return _written; } } }
     public string? WriteError { get { lock (_statGate) { return _writeError; } } }
@@ -98,14 +151,45 @@ public sealed class Recorder
         }
     }
 
+    /// <summary>记录一次页面弹窗事件（调用方持引擎锁）；永不阻塞。</summary>
+    public void RecordDialog(PageRecord page, string kind, string role, string text, string selector, string value)
+    {
+        var seq = ++DialogSeq;
+        var ev = new DialogEvent
+        {
+            Seq = seq,
+            At = DateTime.UtcNow,
+            PageId = page.Id,
+            PageName = page.Name,
+            PageUrl = page.Url,
+            Kind = kind,
+            Role = role,
+            Text = text,
+            Selector = selector,
+            Value = value,
+        };
+        if (!_dialogs.Writer.TryWrite(ev))
+        {
+            Interlocked.Increment(ref DialogDropped);
+        }
+    }
+
     /// <summary>分离记录器并让其协程收尾。</summary>
     public void Stop()
     {
+        _stopping = true;
         _steps.Writer.TryComplete();
+        _dialogs.Writer.TryComplete();
         _quit.Cancel();
     }
 
-    public Task RunAsync() => Task.Run(RunCoreAsync);
+    public Task RunAsync() => Task.Run(async () =>
+    {
+        var steps = RunCoreAsync();
+        var dialogs = RunDialogsAsync();
+        await Task.WhenAll(steps, dialogs).ConfigureAwait(false);
+        Finish();
+    });
 
     private async Task RunCoreAsync()
     {
@@ -127,9 +211,106 @@ public sealed class Recorder
         {
             // 停止任务：直接收尾。
         }
-        finally
+    }
+
+    private async Task RunDialogsAsync()
+    {
+        try
         {
-            Finish();
+            await foreach (var dialog in _dialogs.Reader.ReadAllAsync().ConfigureAwait(false))
+            {
+                await CaptureDialogAsync(dialog).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private async Task CaptureDialogAsync(DialogEvent d)
+    {
+        Interlocked.Increment(ref _dialogSeen);
+        var line = new DialogLine
+        {
+            Seq = d.Seq,
+            At = d.At.ToString("yyyy-MM-dd'T'HH:mm:ss.fffffff'Z'", CultureInfo.InvariantCulture),
+            PageId = d.PageId,
+            PageName = d.PageName,
+            PageUrl = d.PageUrl,
+            Kind = d.Kind,
+            Role = d.Role,
+            Text = d.Text,
+            Selector = d.Selector,
+            Value = d.Value,
+        };
+        if (d.Kind is "alert" or "confirm" or "prompt" or "beforeunload")
+        {
+            line.Native = true;
+            line.ShotSkipped = "native dialog is not part of the page bitmap";
+            Interlocked.Increment(ref _dialogNative);
+        }
+        else if (_stopping)
+        {
+            line.ShotSkipped = "recording stopped before the popup could be captured";
+        }
+        else
+        {
+            try
+            {
+                var (png, err) = await App.CaptureDialogAsync(TaskId, d.PageId, TimeSpan.FromSeconds(3)).ConfigureAwait(false);
+                if (png is not null && err is null)
+                {
+                    var dir = Path.Combine(Dir, "dialogs");
+                    Directory.CreateDirectory(dir);
+                    var stem = Artifacts.SanitizeFileName(d.PageName);
+                    if (stem.Length == 0)
+                    {
+                        stem = d.PageId;
+                    }
+                    var name = d.Seq.ToString("D4", CultureInfo.InvariantCulture) + "-" + stem + ".png";
+                    await File.WriteAllBytesAsync(Path.Combine(dir, name), png).ConfigureAwait(false);
+                    line.Shot = "dialogs/" + name;
+                    Interlocked.Increment(ref _dialogSaved);
+                }
+                else
+                {
+                    line.ShotError = err ?? "capture failed";
+                    if (_stopping)
+                    {
+                        line.ShotError = string.Empty;
+                        line.ShotSkipped = "recording stopped before the popup could be captured";
+                    }
+                    else
+                    {
+                        Interlocked.Increment(ref _dialogFailed);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                line.ShotError = ex.Message;
+                Interlocked.Increment(ref _dialogFailed);
+            }
+        }
+        var text = JsonSerializer.Serialize(line, Json.Compact) + "\n";
+        try
+        {
+            lock (_statGate)
+            {
+                if (_dialogScript is null)
+                {
+                    return;
+                }
+                _dialogScript.Write(text);
+                _dialogScript.Flush();
+            }
+        }
+        catch (IOException ex)
+        {
+            lock (_statGate)
+            {
+                _dialogError = ex.Message;
+            }
         }
     }
 
@@ -317,6 +498,8 @@ public sealed class Recorder
         {
             _script?.Dispose();
             _script = null;
+            _dialogScript?.Dispose();
+            _dialogScript = null;
         }
         var dispatched = Seq;
         var summary = new Dictionary<string, object?>();
@@ -328,9 +511,18 @@ public sealed class Recorder
         summary["shotsFailed"] = _failed;
         summary["superseded"] = _superseded;
         summary["dropped"] = Interlocked.Read(ref Dropped);
+        summary["dialogs"] = _dialogSeen;
+        summary["dialogShots"] = _dialogSaved;
+        summary["dialogShotsFailed"] = _dialogFailed;
+        summary["nativeDialogs"] = _dialogNative;
+        summary["dialogsDropped"] = Interlocked.Read(ref DialogDropped);
         if (_writeError is not null)
         {
             summary["writeError"] = _writeError;
+        }
+        if (_dialogError is not null)
+        {
+            summary["dialogError"] = _dialogError;
         }
         if (SessionError is not null)
         {

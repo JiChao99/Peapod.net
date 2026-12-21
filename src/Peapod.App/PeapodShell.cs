@@ -18,10 +18,20 @@ public sealed partial class PeapodShell : Component
     private IAppearancePreference? _appearance;
     private readonly State<bool> _showRecordings = new(false);
     private readonly State<string?> _panel = new((string?)null);
+    private readonly State<bool> _showSettings = new(false);
     private AppServices? _services;
     private bool _subscribed;
     private string _scalePct = "100";
     private int _refreshPending;
+    private string _defaultViewMode = "desktop";
+    private bool _defaultShareStorage;
+    private bool _defaultRecord;
+    private bool _defaultPrimaryOnly;
+    private bool _defaultDiagnostics;
+    private string _defaultSyncDelay = "100";
+    private bool _mcpWarnPrivate = true;
+    private string _mcpAllowlist = string.Empty;
+    private bool _defaultsApplied;
 
     public PeapodShell()
     {
@@ -44,6 +54,43 @@ public sealed partial class PeapodShell : Component
         _lang = new(lang);
         _themeMode = new(theme);
         _scalePct = scale;
+        var viewMode = LoadPreference("defaults.viewMode", "desktop");
+        _defaultViewMode = viewMode is "mobile" or "free" ? viewMode : "desktop";
+        _defaultShareStorage = LoadPreference("defaults.shareStorage", "false") == "true";
+        _defaultRecord = LoadPreference("defaults.record", "false") == "true";
+        _defaultPrimaryOnly = LoadPreference("defaults.primaryOnly", "false") == "true";
+        _defaultDiagnostics = LoadPreference("defaults.diagnostics", "false") == "true";
+        var syncDelay = LoadPreference("defaults.syncDelay", "100");
+        _defaultSyncDelay = PeapodEngine.SyncDelayOptions.Contains(syncDelay) ? syncDelay : "100";
+        _mcpWarnPrivate = LoadPreference("mcp.warnPrivate", "true") != "false";
+        _mcpAllowlist = LoadPreference("mcp.allowlist", string.Empty);
+    }
+
+    private void ApplyDefaultsToEngine(PeapodEngine engine)
+    {
+        if (_defaultsApplied)
+        {
+            return;
+        }
+        _defaultsApplied = true;
+        engine.ViewMode = _defaultViewMode;
+        engine.LastViewMode = _defaultViewMode;
+        engine.ResW = _defaultViewMode == "mobile" ? 390 : 1280;
+        engine.ResH = _defaultViewMode == "mobile" ? 844 : 800;
+        foreach (var cfg in engine.Configs)
+        {
+            if (cfg.ResW == 1280 && cfg.ResH == 800)
+            {
+                cfg.ResW = engine.ResW;
+                cfg.ResH = engine.ResH;
+            }
+        }
+        engine.ShareStorage = _defaultShareStorage;
+        engine.Record = _defaultRecord;
+        engine.PrimaryOnly = _defaultPrimaryOnly;
+        engine.Diagnostics = _defaultDiagnostics;
+        engine.SyncDelay = _defaultSyncDelay;
+        engine.SetNavigationPolicy(_mcpWarnPrivate, _mcpAllowlist);
     }
 
     public AppServices? Services { get; set; }
@@ -69,6 +116,7 @@ public sealed partial class PeapodShell : Component
             _services.Engine.SetLang(_lang.Value);
             _services.Engine.ScalePct = _scalePct;
             _services.Engine.ThemeMode = _themeMode.Value;
+            ApplyDefaultsToEngine(_services.Engine);
         }
     }
 
@@ -234,6 +282,7 @@ public sealed partial class PeapodShell : Component
         _services.Engine.SetLang(_lang.Value);
         _services.Engine.ScalePct = _scalePct;
         _services.Engine.ThemeMode = _themeMode.Value;
+        ApplyDefaultsToEngine(_services.Engine);
         return _services;
     }
 
@@ -275,6 +324,7 @@ public sealed partial class PeapodShell : Component
     {
         _ = _rev.Value;
         _ = _panel.Value;
+        _ = _showSettings.Value;
         if (EnsureServices() is not { } services)
         {
             return new Text("Peapod: services unavailable");
@@ -401,11 +451,99 @@ public sealed partial class PeapodShell : Component
                         _rev.Value++;
                     },
                     OnToggleRecordings = () => _showRecordings.Value = !_showRecordings.Value,
+                    OnOpenSettings = () => _showSettings.Value = true,
                 },
                 body,
                 statusBar,
+                _showSettings.Value
+                    ? new SettingsDialog
+                    {
+                        Lang = lang,
+                        Theme = _themeMode.Value,
+                        Scale = _scalePct,
+                        ViewMode = engine.ViewMode,
+                        ShareStorage = engine.ShareStorage,
+                        Record = engine.Record,
+                        PrimaryOnly = engine.PrimaryOnly,
+                        Diagnostics = engine.Diagnostics,
+                        SyncDelay = engine.SyncDelay,
+                        McpWarnPrivate = engine.McpWarnPrivate,
+                        McpAllowlist = engine.McpPrivateAllowlist,
+                        OnClose = () => _showSettings.Value = false,
+                        OnSave = SaveSettings,
+                    }
+                    : new Div(),
             ],
         };
+    }
+
+    private void SaveSettings(SettingsValues v)
+    {
+        if (_services is not { } services)
+        {
+            return;
+        }
+        var engine = services.Engine;
+        _lang.Value = Array.IndexOf(I18n.Languages, v.Lang) >= 0 ? v.Lang : I18n.DefaultLang;
+        _themeMode.Value = v.Theme is "system" or "light" or "dark" ? v.Theme : "system";
+        _scalePct = v.Scale is "100" or "125" or "150" ? v.Scale : "100";
+        _defaultViewMode = v.ViewMode is "mobile" or "free" ? v.ViewMode : "desktop";
+        _defaultShareStorage = v.ShareStorage;
+        _defaultRecord = v.Record;
+        _defaultPrimaryOnly = v.PrimaryOnly;
+        _defaultDiagnostics = v.Diagnostics;
+        _defaultSyncDelay = PeapodEngine.SyncDelayOptions.Contains(v.SyncDelay) ? v.SyncDelay : "100";
+        _mcpWarnPrivate = v.McpWarnPrivate;
+        _mcpAllowlist = v.McpAllowlist ?? string.Empty;
+        engine.SetLang(_lang.Value);
+        engine.ScalePct = _scalePct;
+        engine.ThemeMode = _themeMode.Value;
+        engine.ViewMode = _defaultViewMode;
+        engine.LastViewMode = _defaultViewMode;
+        engine.ResW = _defaultViewMode == "mobile" ? 390 : 1280;
+        engine.ResH = _defaultViewMode == "mobile" ? 844 : 800;
+        foreach (var cfg in engine.Configs)
+        {
+            cfg.ResW = engine.ResW;
+            cfg.ResH = engine.ResH;
+        }
+        engine.ShareStorage = _defaultShareStorage;
+        engine.Record = _defaultRecord;
+        engine.PrimaryOnly = _defaultPrimaryOnly;
+        engine.Diagnostics = _defaultDiagnostics;
+        engine.SyncDelay = _defaultSyncDelay;
+        engine.SetNavigationPolicy(_mcpWarnPrivate, _mcpAllowlist);
+        ApplyTheme();
+        ApplyUiScale();
+        PersistSettings(v);
+        engine.SetNotice(I18n.Tr(_lang.Value, "notice.settingsSaved"));
+        _showSettings.Value = false;
+        _rev.Value++;
+    }
+
+    private void PersistSettings(SettingsValues v)
+    {
+        if (TryPreferences() is not { } prefs)
+        {
+            return;
+        }
+        try
+        {
+            prefs.SetString("language", _lang.Value);
+            prefs.SetString("theme", _themeMode.Value);
+            prefs.SetString("scale", _scalePct);
+            prefs.SetString("defaults.viewMode", _defaultViewMode);
+            prefs.SetString("defaults.shareStorage", _defaultShareStorage ? "true" : "false");
+            prefs.SetString("defaults.record", _defaultRecord ? "true" : "false");
+            prefs.SetString("defaults.primaryOnly", _defaultPrimaryOnly ? "true" : "false");
+            prefs.SetString("defaults.diagnostics", _defaultDiagnostics ? "true" : "false");
+            prefs.SetString("defaults.syncDelay", _defaultSyncDelay);
+            prefs.SetString("mcp.warnPrivate", _mcpWarnPrivate ? "true" : "false");
+            prefs.SetString("mcp.allowlist", _mcpAllowlist);
+        }
+        catch
+        {
+        }
     }
 
     private static string StatusKey(string status) => status switch

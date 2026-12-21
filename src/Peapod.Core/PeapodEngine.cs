@@ -58,6 +58,7 @@ public sealed class PageRecord
     public bool Closed { get; set; }
     public SyncError? LastError;
     public NavFailure? NavError;
+    public NavigationWarning? NavWarning;
     /// <summary>本次加载尝试已失败；Linux WebKitGTK 在 load-failed 后仍会发 FINISHED，靠它避免误判成功。</summary>
     public bool NavFailed;
     public readonly OperationQueue Queue;
@@ -134,6 +135,49 @@ public sealed partial class PeapodEngine
 
     private string _lang = I18n.DefaultLang;
     private string _langPublished = I18n.DefaultLang;
+    private NavigationPolicy _navPolicy = NavigationPolicy.Default;
+    public bool McpWarnPrivate { get; private set; } = true;
+    public string McpPrivateAllowlist { get; private set; } = string.Empty;
+
+    public void SetNavigationPolicy(bool warnPrivate, string? allowlist)
+    {
+        var normalized = (allowlist ?? string.Empty).Trim();
+        var policy = new NavigationPolicy(warnPrivate, NavigationPolicy.NormalizeAllowlist(normalized));
+        lock (_mu)
+        {
+            McpWarnPrivate = warnPrivate;
+            McpPrivateAllowlist = normalized;
+            _navPolicy = policy;
+            foreach (var p in _pages.Values)
+            {
+                if (!p.Closed)
+                {
+                    p.NavWarning = policy.ForUrl(p.Url);
+                }
+            }
+        }
+        PushState();
+    }
+
+    public List<NavigationWarning> WarningsForUrls(IEnumerable<string> urls)
+    {
+        NavigationPolicy policy;
+        lock (_mu)
+        {
+            policy = _navPolicy;
+        }
+        var output = new List<NavigationWarning>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var url in urls)
+        {
+            var warning = policy.ForUrl(url);
+            if (warning is not null && seen.Add(warning.Url + "|" + warning.Host + "|" + warning.Reason))
+            {
+                output.Add(warning);
+            }
+        }
+        return output;
+    }
     /// <summary>最近一次成功建页用的请求，供 session.json 使用。</summary>
     private StartRequest? _lastRequest;
 
@@ -150,6 +194,7 @@ public sealed partial class PeapodEngine
     public bool ShareStorage { get; set; }
     public bool Record { get; set; }
     public bool PrimaryOnly { get; set; }
+    public bool Diagnostics { get; set; }
     public string SyncDelay { get; set; } = "100";
     public string ThemeMode { get; set; } = "system";
     public string ScalePct { get; set; } = "100";
@@ -385,6 +430,7 @@ public sealed partial class PeapodEngine
             UserAgent = UserAgents.Resolve(UaPreset, UaCustom, ViewMode),
             Record = Record,
             PrimaryOnly = PrimaryOnly,
+            Diagnostics = Diagnostics,
             SyncDelayMs = ParseSyncDelay(SyncDelay),
         };
         return (req, null);
@@ -419,7 +465,9 @@ public sealed partial class PeapodEngine
         if (launchErr is not null)
         {
             SetNotice(launchErr);
+            return;
         }
+        RememberRecentTask();
     }
 
     /// <summary>开始一个已解析的请求：标记 starting 并倒计时后建页。面板与 MCP 共用。</summary>
@@ -607,6 +655,7 @@ public sealed partial class PeapodEngine
             // 显式导航与 reloadPage 一样覆盖待处理的跟随目的地。
             p.PendingNav = string.Empty;
             p.NavPendingAt = default;
+            p.NavWarning = _navPolicy.ForUrl(url);
             host = p.Host;
         }
         if (host is null)
@@ -674,6 +723,10 @@ public sealed partial class PeapodEngine
                 InjectJS = rp.InjectJS,
                 Diagnostics = req.Diagnostics,
             };
+            lock (_mu)
+            {
+                page.NavWarning = _navPolicy.ForUrl(rp.Url);
+            }
 
             IPageHost? host = null;
             try
@@ -843,7 +896,8 @@ public sealed partial class PeapodEngine
                     continue;
                 }
                 pages.Add(p);
-                st.Pages.Add(new PageState(p.Id, p.Name, p.Url, p.Status, p.SyncOn, p.IsPrimary, p.LastError, p.NavError));
+                var warnings = p.NavWarning is null ? null : new List<NavigationWarning> { p.NavWarning };
+                st.Pages.Add(new PageState(p.Id, p.Name, p.Url, p.Status, p.SyncOn, p.IsPrimary, p.LastError, p.NavError, warnings));
                 if (p.LastError is not null)
                 {
                     st.Errors.Add(p.LastError);

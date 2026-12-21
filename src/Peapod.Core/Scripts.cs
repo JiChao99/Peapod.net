@@ -22,6 +22,42 @@ public static class Scripts
           const MAX_SEL = 2048;
           const MAX_VAL = 10000;
 
+          // 原生 alert/confirm/prompt 记录为弹窗证据；回放期间返回默认答案避免阻塞。
+          const clipDialog = (value, limit) => {
+            const text = String(value == null ? '' : value);
+            return text.length > limit ? text.slice(0, limit) : text;
+          };
+          const reportDialog = (kind, message, value) => {
+            try {
+              if (window.awaui && typeof window.awaui.postMessage === 'function') {
+                window.awaui.postMessage(JSON.stringify({
+                  type: 'dialog', pageId: PAGE_ID, kind,
+                  text: clipDialog(message, 4000),
+                  value: kind === 'prompt' ? clipDialog(value, 200) : ''
+                }));
+              }
+            } catch {}
+          };
+          const wrapNativeDialog = (name, kind) => {
+            const orig = window[name];
+            if (typeof orig !== 'function') return;
+            try {
+              window[name] = function (message) {
+                const fallback = arguments.length > 1 ? arguments[1] : '';
+                reportDialog(kind, message, fallback);
+                if (window.__syncReplaying) {
+                  if (kind === 'confirm') return true;
+                  if (kind === 'prompt') return arguments.length > 1 && fallback != null ? String(fallback) : null;
+                  return undefined;
+                }
+                return orig.apply(window, arguments);
+              };
+            } catch {}
+          };
+          wrapNativeDialog('alert', 'alert');
+          wrapNativeDialog('confirm', 'confirm');
+          wrapNativeDialog('prompt', 'prompt');
+
           function escapeIdentifier(value) {
             if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value);
             let escaped = '';
@@ -354,6 +390,123 @@ public static class Scripts
             const attach = () => { if (document.documentElement && !host.isConnected) document.documentElement.appendChild(host); };
             if (document.documentElement) attach(); else document.addEventListener('DOMContentLoaded', attach, { once: true });
           } catch (_) {}
+        })();
+        """;
+    }
+
+    /// <summary>录制任务专用：观察 DOM 弹窗/浮动提示并在出现后上报。</summary>
+    public static string DialogPreload(string pageId)
+    {
+        var pageIdJson = System.Text.Json.JsonSerializer.Serialize(pageId);
+        return $$"""
+        (() => {
+          try {
+            if (window.__peapodDialog) return;
+            window.__peapodDialog = true;
+            const PAGE_ID = {{pageIdJson}};
+            const MAX_TEXT = 4000;
+            const MAX_SEL = 512;
+            const QUIET = 220;
+            const MAX_DELAY = 900;
+            const MIN_GAP = 800;
+            const DIALOGS = 'dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"],[role="alert"],[role="status"]';
+            const FLOAT_ROLES = new Set(['alert', 'status']);
+            const states = new WeakMap();
+            const tracked = new Set();
+            let timer = 0;
+            let firstAt = 0;
+            let lastSend = 0;
+            const visible = (el) => {
+              try {
+                const r = el.getBoundingClientRect();
+                const s = getComputedStyle(el);
+                return !!(r.width || r.height) && s.display !== 'none' && s.visibility !== 'hidden' && Number(s.opacity || 1) > 0;
+              } catch { return false; }
+            };
+            const floating = (el) => {
+              try {
+                let n = el;
+                for (let i = 0; n && n.nodeType === 1 && i < 6; i++, n = n.parentElement) {
+                  const p = getComputedStyle(n).position;
+                  if (p === 'fixed' || p === 'sticky') return true;
+                }
+              } catch {}
+              return false;
+            };
+            const inModal = (el) => {
+              try { return !!el.closest('dialog[open],[role="dialog"],[role="alertdialog"],[aria-modal="true"]'); } catch { return false; }
+            };
+            const isCandidate = (el) => {
+              if (!el || el.nodeType !== 1) return false;
+              const tag = String(el.localName || '').toLowerCase();
+              const role = String(el.getAttribute('role') || '').toLowerCase();
+              if (tag === 'dialog' && el.hasAttribute('open')) return true;
+              if (role === 'dialog' || role === 'alertdialog' || el.getAttribute('aria-modal') === 'true') return true;
+              if (FLOAT_ROLES.has(role)) return floating(el) && !inModal(el);
+              return false;
+            };
+            const describe = (el) => {
+              const tag = String(el.localName || el.tagName || '').toLowerCase();
+              const role = String(el.getAttribute('role') || '').toLowerCase();
+              let kind = 'modal';
+              if (tag === 'dialog' || role === 'dialog' || role === 'alertdialog') kind = 'dialog';
+              else if (FLOAT_ROLES.has(role)) kind = 'toast';
+              const id = el.id ? '#' + el.id : '';
+              const cls = typeof el.className === 'string' ? el.className.trim().split(/\s+/).filter(Boolean).slice(0, 3).join('.') : '';
+              const selector = (id || (tag + (cls ? '.' + cls : ''))).slice(0, MAX_SEL);
+              let text = '';
+              try { text = (el.innerText || el.textContent || '').trim(); } catch {}
+              return { kind, role, selector, text: text.slice(0, MAX_TEXT) };
+            };
+            const send = (kind, role, text, selector) => {
+              const now = Date.now();
+              if (now - lastSend < MIN_GAP) return;
+              lastSend = now;
+              try {
+                if (window.awaui && typeof window.awaui.postMessage === 'function') {
+                  window.awaui.postMessage(JSON.stringify({
+                    type: 'dialog', pageId: PAGE_ID, kind, role, text, selector, value: ''
+                  }));
+                }
+              } catch {}
+            };
+            const consider = (el) => {
+              if (!visible(el)) return;
+              const d = describe(el);
+              const now = Date.now();
+              const prev = states.get(el);
+              if (prev && prev.text === d.text && now - prev.at < 5000) return;
+              states.set(el, { text: d.text, at: now });
+              if (!d.text && d.kind !== 'dialog') return;
+              tracked.add(el);
+              send(d.kind, d.role, d.text, d.selector);
+            };
+            const scan = () => {
+              for (const el of tracked) {
+                if (!el.isConnected || !isCandidate(el) || !visible(el)) {
+                  tracked.delete(el);
+                  states.delete(el);
+                }
+              }
+              let nodes;
+              try { nodes = document.querySelectorAll(DIALOGS); } catch { return; }
+              for (const el of nodes) consider(el);
+            };
+            const schedule = () => {
+              const now = Date.now();
+              if (!firstAt) firstAt = now;
+              clearTimeout(timer);
+              const wait = Math.max(0, Math.min(QUIET, MAX_DELAY - (now - firstAt)));
+              timer = setTimeout(() => { timer = 0; firstAt = 0; scan(); }, wait);
+            };
+            const start = () => {
+              try {
+                new MutationObserver(schedule).observe(document.documentElement || document, { childList: true, subtree: true, attributes: true, characterData: true });
+              } catch {}
+              schedule();
+            };
+            if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start, { once: true });
+          } catch {}
         })();
         """;
     }

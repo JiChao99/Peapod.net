@@ -14,6 +14,10 @@ public sealed class PageConfig
     public double ResH { get; set; } = 800;
     /// <summary>页面文档开始时注入的用户脚本（最多 64 KiB）。</summary>
     public string InjectJS { get; set; } = string.Empty;
+    /// <summary>自由画布布局（0 表示未设置）。</summary>
+    public double CanvasX { get; set; }
+    public double CanvasY { get; set; }
+    public double CanvasW { get; set; }
 }
 
 /// <summary>设置表单解析后的一行：名称、URL、变体基址与分辨率。</summary>
@@ -46,7 +50,8 @@ public sealed record PageState(
     [property: JsonPropertyName("syncOn")] bool SyncOn,
     [property: JsonPropertyName("isPrimary")] bool IsPrimary,
     [property: JsonPropertyName("error")] SyncError? Error,
-    [property: JsonPropertyName("navError")] NavFailure? NavError);
+    [property: JsonPropertyName("navError")] NavFailure? NavError,
+    [property: JsonPropertyName("warnings")] IReadOnlyList<NavigationWarning>? Warnings = null);
 
 /// <summary>一次回放的进度视图：active 变 false 后读 done/total 与 error。</summary>
 public sealed record ReplayState(

@@ -267,6 +267,58 @@ public sealed partial class PeapodEngine
         }
     }
 
+    /// <summary>记录页面弹窗（DOM 弹窗/提示或原生 alert/confirm/prompt）到当前录制。</summary>
+    public void HandleDialog(string callerPageId, string origin, string expectedOrigin,
+        string kind, string role, string text, string selector, string value)
+    {
+        lock (_mu)
+        {
+            if (_status is not ("starting" or "running"))
+            {
+                return;
+            }
+            if (!_pages.TryGetValue(callerPageId, out var p) || p.Closed)
+            {
+                return;
+            }
+            if (expectedOrigin.Length > 0 && !string.Equals(origin, expectedOrigin, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+            var r = _rec;
+            if (r is null)
+            {
+                return;
+            }
+            r.RecordDialog(p,
+                ClipUtf8((kind ?? string.Empty).Trim().ToLowerInvariant(), 32),
+                ClipUtf8((role ?? string.Empty).Trim().ToLowerInvariant(), 64),
+                ClipUtf8(text ?? string.Empty, 4000),
+                ClipUtf8(selector ?? string.Empty, 512),
+                ClipUtf8(value ?? string.Empty, 200));
+        }
+    }
+
+    internal async Task<(byte[]? Png, string? Error)> CaptureDialogAsync(string taskId, string pageId, TimeSpan timeout)
+    {
+        PageRecord? page;
+        lock (_mu)
+        {
+            if (_taskId != taskId || _status is not ("running" or "starting"))
+            {
+                return (null, "page is no longer running");
+            }
+            page = _pages.GetValueOrDefault(pageId);
+            if (page is null || page.Closed)
+            {
+                return (null, "page is no longer running");
+            }
+        }
+        var flight = JoinCaptureFlight(page);
+        var (png, err) = await WaitCaptureAsync(flight, timeout).ConfigureAwait(false);
+        return (png, err?.Message);
+    }
+
     private static string ClipUtf8(string value, int maxBytes)
     {
         if (Encoding.UTF8.GetByteCount(value) <= maxBytes)
