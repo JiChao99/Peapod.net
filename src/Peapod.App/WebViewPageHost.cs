@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Peapod.Core;
+using AwAUI.Imaging;
 using AwAUI.WebView;
 
 namespace Peapod;
@@ -107,7 +108,7 @@ public sealed class WebViewPageHost : IPageHost
 
     public WebViewController Controller { get; }
 
-    /// <summary>由应用层注入的截图实现（屏幕区域抓取）。</summary>
+    /// <summary>原生快照不可用时的屏幕区域抓取兜底（见 PlatformCapture）。</summary>
     public Func<Task<byte[]?>>? CaptureOverride { get; set; }
 
     public Uri? InitialUri { get; init; }
@@ -201,7 +202,28 @@ public sealed class WebViewPageHost : IPageHost
 
     public async Task<byte[]?> CaptureAsync(CancellationToken ct)
     {
-        // 快照能力目前只有 macOS 后端提供（见 docs/BLOCKERS.md）；这里由平台截图服务接管。
+        // 优先使用 AwAUI 0.2.16+ 的原生 WebView 快照（Win32 WebView2 / Linux WebKitGTK / macOS WKWebView）：
+        // 不依赖窗口可见或被遮挡，也不会抓到叠在上面的其他窗口。失败时再退回屏幕区域抓取。
+        try
+        {
+            if ((Controller.Capabilities & WebViewCapabilities.SnapshotCapture) != 0)
+            {
+                using var bitmap = await Controller.CaptureSnapshotAsync(ct).ConfigureAwait(false);
+                if (bitmap is not null)
+                {
+                    return PngCodec.Encode(bitmap);
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"[{_pageId}] native snapshot failed: {ex.Message}");
+        }
+
         if (CaptureOverride is { } capture)
         {
             return await capture().ConfigureAwait(false);

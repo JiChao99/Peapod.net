@@ -47,7 +47,7 @@ public sealed class AppServices : IDisposable
         {
             _origins[req.Page.Id] = req.Origin;
         }
-        host.CaptureOverride = () => CapturePageAsync(req.Page);
+        host.CaptureOverride = () => PlatformCapture.CapturePageAsync(req.Page);
         return host;
     }
 
@@ -76,7 +76,9 @@ public sealed class AppServices : IDisposable
     }
 
     private Task<byte[]?> CapturePageAsync(PageRecord page) =>
-        PlatformCapture.CapturePageAsync(page);
+        page.Host is { } host
+            ? host.CaptureAsync(CancellationToken.None)
+            : Task.FromResult<byte[]?>(null);
 
     public void Dispose()
     {
