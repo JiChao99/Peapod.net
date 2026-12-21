@@ -31,9 +31,9 @@ namespace Peapod
             bool preferGpu = Array.IndexOf(args, "--software") < 0;
             bool openDevTools = Array.IndexOf(args, "--devtools") >= 0;
 
-            using var services = new AppServices();
-
             var builder = AwAppBuilder.Create()
+                .UseAppId("Peapod")
+                .UseSingleInstance("Peapod")
                 .UsePlatformDetect()
                 .UseGpuRenderer(preferGpu)
                 .UseDefaultTextEngine();
@@ -65,7 +65,15 @@ namespace Peapod
                 });
             }
 
-            return builder.RunApplication(new PeapodApplication(services) { OpenDevTools = openDevTools }, args);
+            var application = new PeapodApplication { OpenDevTools = openDevTools };
+            try
+            {
+                return builder.RunApplication(application, args);
+            }
+            finally
+            {
+                application.Dispose();
+            }
         }
     }
 }
@@ -73,11 +81,9 @@ namespace Peapod
 namespace Peapod
 {
     /// <summary>Peapod 应用入口：注册 Arc 组件库与主题，创建主窗口并接线 MCP/截图服务。</summary>
-    public sealed class PeapodApplication : Application
+    public sealed class PeapodApplication : Application, IDisposable
     {
-        private readonly AppServices _services;
-
-        public PeapodApplication(AppServices services) => _services = services;
+        private AppServices? _services;
 
         public bool OpenDevTools { get; set; }
 
@@ -85,11 +91,26 @@ namespace Peapod
         {
             ArcControls.Register();
             ArcTheme.Register();
+            // 单实例判定在 RunApplication 中先于 Initialize 执行，副实例不会启动 MCP 或占用端口。
+            _services = new AppServices();
+        }
+
+        public override void OnExit(int exitCode)
+        {
+            Dispose();
+            base.OnExit(exitCode);
+        }
+
+        public void Dispose()
+        {
+            _services?.Dispose();
+            _services = null;
         }
 
         public override void OnFrameworkInitializationCompleted()
         {
-            var shell = new PeapodShell { Services = _services };
+            var services = _services ??= new AppServices();
+            var shell = new PeapodShell { Services = services };
 
             switch (Lifetime)
             {
@@ -102,12 +123,16 @@ namespace Peapod
                         MinHeight = 640,
                         // 用 Arc TitleBar 自绘顶栏，和 Go + MyGo 的深色一体化标题栏保持一致。
                         Decorations = WindowDecorations.None,
+                        // Windows GPU 渲染启用双源混合 LCD 子像素文字（跟随系统 ClearType / RGB-BGR 排列）。
+                        TextAntialiasing = OperatingSystem.IsWindows()
+                            ? TextAntialiasingMode.Auto
+                            : TextAntialiasingMode.Grayscale,
                     })
                     {
                         Content = shell,
                     };
                     desktop.MainWindow = window;
-                    _services.Window = window;
+                    services.Window = window;
                     PlatformCapture.Window = window;
                     break;
                 case SingleViewApplicationLifetime singleView:
