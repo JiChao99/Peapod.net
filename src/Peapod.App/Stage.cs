@@ -20,28 +20,6 @@ public sealed partial class Stage : Component
     public Action<string>? OnSelect { get; set; }
     public Action? OnToggleRecordings { get; set; }
 
-    protected override bool PropsEqual(Component other)
-    {
-        if (other is not Stage o) return false;
-        return ReferenceEquals(Engine, o.Engine)
-            && EqualityComparer<AppState>.Default.Equals(State, o.State)
-            && ReferenceEquals(Pages, o.Pages)
-            && EqualityComparer<string>.Default.Equals(Lang, o.Lang)
-            && EqualityComparer<Action<string>?>.Default.Equals(OnSelect, o.OnSelect)
-            && EqualityComparer<Action?>.Default.Equals(OnToggleRecordings, o.OnToggleRecordings);
-    }
-
-    protected override void AdoptProps(Component other)
-    {
-        if (other is not Stage o) return;
-        Engine = o.Engine;
-        State = o.State;
-        Pages = o.Pages;
-        Lang = o.Lang;
-        OnSelect = o.OnSelect;
-        OnToggleRecordings = o.OnToggleRecordings;
-    }
-
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
 
     protected override Node Build()
@@ -98,7 +76,7 @@ public sealed partial class Stage : Component
                     {
                         Style = mobile
                             ? "flex:1;min-height:360px;position:relative;border-top:1px solid var(--arc-border);"
-                            : "flex:1;min-height:0;position:relative;",
+                            : "flex:1;min-height:0;position:relative;display:flex;flex-direction:column;",
                         Children =
                         [
                             new WebView

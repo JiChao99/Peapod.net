@@ -25,30 +25,6 @@ public sealed partial class TopBar : Component
 
     private readonly State<int> _chromeRev = new(0);
 
-    protected override bool PropsEqual(Component other)
-    {
-        if (other is not TopBar o) return false;
-        return EqualityComparer<AppState>.Default.Equals(State, o.State)
-            && EqualityComparer<string>.Default.Equals(Lang, o.Lang)
-            && EqualityComparer<string>.Default.Equals(Theme, o.Theme)
-            && EqualityComparer<string?>.Default.Equals(McpUrl, o.McpUrl)
-            && EqualityComparer<Action<string>?>.Default.Equals(OnLangChange, o.OnLangChange)
-            && EqualityComparer<Action?>.Default.Equals(OnCycleTheme, o.OnCycleTheme)
-            && EqualityComparer<Action?>.Default.Equals(OnToggleRecordings, o.OnToggleRecordings);
-    }
-
-    protected override void AdoptProps(Component other)
-    {
-        if (other is not TopBar o) return;
-        State = o.State;
-        Lang = o.Lang;
-        Theme = o.Theme;
-        McpUrl = o.McpUrl;
-        OnLangChange = o.OnLangChange;
-        OnCycleTheme = o.OnCycleTheme;
-        OnToggleRecordings = o.OnToggleRecordings;
-    }
-
     protected override Node Build()
     {
         _ = _chromeRev.Value;

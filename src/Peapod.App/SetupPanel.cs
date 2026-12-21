@@ -10,7 +10,7 @@ using ArcSelect = AwA.Arc.Select;
 namespace Peapod;
 
 /// <summary>
-/// 左侧设置面板：基础模式只保留视图模式与页面列表；专业模式再展开模板、UA、存储/录制与截图。
+/// 左侧设置面板：基础模式保留视图模式、界面缩放与页面列表；专业模式再展开模板、UA、存储/录制与截图。
 /// 所有控件优先使用 AwA.Arc 现成组件（Field / Input / NumberField / Select / Switch / Tooltip / ScrollArea）。
 /// </summary>
 public sealed partial class SetupPanel : Component
@@ -21,33 +21,10 @@ public sealed partial class SetupPanel : Component
     public Action? OnStart { get; set; }
     public Action? OnStop { get; set; }
     public Action? OnCancelStart { get; set; }
+    public Action<string>? OnScaleChange { get; set; }
     public Action? Changed { get; set; }
 
     private readonly State<string> _mode = new("basic");
-
-    protected override bool PropsEqual(Component other)
-    {
-        if (other is not SetupPanel o) return false;
-        return ReferenceEquals(Engine, o.Engine)
-            && EqualityComparer<AppState>.Default.Equals(State, o.State)
-            && EqualityComparer<string>.Default.Equals(Lang, o.Lang)
-            && EqualityComparer<Action?>.Default.Equals(OnStart, o.OnStart)
-            && EqualityComparer<Action?>.Default.Equals(OnStop, o.OnStop)
-            && EqualityComparer<Action?>.Default.Equals(OnCancelStart, o.OnCancelStart)
-            && EqualityComparer<Action?>.Default.Equals(Changed, o.Changed);
-    }
-
-    protected override void AdoptProps(Component other)
-    {
-        if (other is not SetupPanel o) return;
-        Engine = o.Engine;
-        State = o.State;
-        Lang = o.Lang;
-        OnStart = o.OnStart;
-        OnStop = o.OnStop;
-        OnCancelStart = o.OnCancelStart;
-        Changed = o.Changed;
-    }
 
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
 
@@ -114,6 +91,27 @@ public sealed partial class SetupPanel : Component
                     cfg.ResW = Engine.ResW;
                     cfg.ResH = Engine.ResH;
                 }
+                Refresh();
+            },
+        });
+
+        // ---- 界面缩放（AwAUI UIHost.ContentScale，对应 Go 版 100/125/150%） ----
+        children.Add(SectionLabel(Tr("ui.scale")));
+        children.Add(new SegmentedControl
+        {
+            Value = Engine.ScalePct,
+            FullWidth = true,
+            Size = ControlSize.Small,
+            Options =
+            [
+                new SegmentedOption("100", "100%"),
+                new SegmentedOption("125", "125%"),
+                new SegmentedOption("150", "150%"),
+            ],
+            ValueChanged = v =>
+            {
+                Engine.ScalePct = v;
+                OnScaleChange?.Invoke(v);
                 Refresh();
             },
         });

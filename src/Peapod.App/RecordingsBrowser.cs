@@ -34,22 +34,6 @@ public sealed partial class RecordingsBrowser : Component
     public string Lang { get; set; } = "zh";
     public Action? OnClose { get; set; }
 
-    protected override bool PropsEqual(Component other)
-    {
-        if (other is not RecordingsBrowser o) return false;
-        return ReferenceEquals(Engine, o.Engine)
-            && EqualityComparer<string>.Default.Equals(Lang, o.Lang)
-            && EqualityComparer<Action?>.Default.Equals(OnClose, o.OnClose);
-    }
-
-    protected override void AdoptProps(Component other)
-    {
-        if (other is not RecordingsBrowser o) return;
-        Engine = o.Engine;
-        Lang = o.Lang;
-        OnClose = o.OnClose;
-    }
-
     private readonly State<int> _refresh = new(0);
     private readonly State<string?> _selected = new((string?)null);
     private List<RecordingSession>? _sessions;

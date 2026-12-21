@@ -11,28 +11,49 @@ namespace Peapod;
 public sealed partial class PeapodShell : Component
 {
     private readonly State<int> _rev = new(0);
-    private readonly State<string> _lang = new(I18n.DefaultLang);
-    /// <summary>主题模式：system | light | dark（与 Go 版 themeMode 一致）。</summary>
-    private readonly State<string> _themeMode = new("system");
+    private readonly State<string> _lang;
+    private readonly State<string> _themeMode;
     /// <summary>系统当前的深浅外观（仅在 themeMode=system 时生效）。</summary>
     private readonly State<bool> _systemDark = new(false);
     private IAppearancePreference? _appearance;
     private readonly State<bool> _showRecordings = new(false);
     private AppServices? _services;
     private bool _subscribed;
+    private string _scalePct = "100";
     private int _refreshPending;
+
+    public PeapodShell()
+    {
+        // 在构造阶段读取偏好，避免首帧 Build 里写 State 触发 AW1005 与额外重建。
+        var lang = LoadPreference("language", I18n.DefaultLang);
+        if (Array.IndexOf(I18n.Languages, lang) < 0)
+        {
+            lang = I18n.DefaultLang;
+        }
+        var theme = LoadPreference("theme", "system");
+        if (theme is not ("system" or "light" or "dark"))
+        {
+            theme = "system";
+        }
+        var scale = LoadPreference("scale", "100");
+        if (scale is not ("100" or "125" or "150"))
+        {
+            scale = "100";
+        }
+        _lang = new(lang);
+        _themeMode = new(theme);
+        _scalePct = scale;
+    }
 
     public AppServices? Services { get; set; }
 
-    protected override bool PropsEqual(Component other)
-    {
-        if (other is not PeapodShell o) return false;
-        return EqualityComparer<AppServices?>.Default.Equals(Services, o.Services);
-    }
-
+    // PropsEqual 由 AwAUI.Generators 生成；AdoptProps 需要额外维护引擎事件订阅，因此保留自定义实现。
     protected override void AdoptProps(Component other)
     {
-        if (other is not PeapodShell o || ReferenceEquals(Services, o.Services)) return;
+        if (other is not PeapodShell o || ReferenceEquals(Services, o.Services))
+        {
+            return;
+        }
         if (_subscribed && _services is not null)
         {
             _services.Engine.Changed -= OnEngineChanged;
@@ -45,7 +66,87 @@ public sealed partial class PeapodShell : Component
             _services.Engine.Changed += OnEngineChanged;
             _subscribed = true;
             _services.Engine.SetLang(_lang.Value);
+            _services.Engine.ScalePct = _scalePct;
+            _services.Engine.ThemeMode = _themeMode.Value;
         }
+    }
+
+    private static PreferencesStore? TryPreferences()
+    {
+        try
+        {
+            return DesktopServices.Preferences;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string LoadPreference(string key, string fallback)
+    {
+        try
+        {
+            return DesktopServices.Preferences.GetString(key, fallback) ?? fallback;
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
+    private void PersistAppearance()
+    {
+        if (TryPreferences() is not { } prefs)
+        {
+            return;
+        }
+        try
+        {
+            if (!string.Equals(prefs.GetString("language"), _lang.Value, StringComparison.Ordinal))
+            {
+                prefs.SetString("language", _lang.Value);
+            }
+            if (!string.Equals(prefs.GetString("theme"), _themeMode.Value, StringComparison.Ordinal))
+            {
+                prefs.SetString("theme", _themeMode.Value);
+            }
+            if (!string.Equals(prefs.GetString("scale"), _scalePct, StringComparison.Ordinal))
+            {
+                prefs.SetString("scale", _scalePct);
+            }
+        }
+        catch
+        {
+            // 偏好写入失败不影响当前会话。
+        }
+    }
+
+    /// <summary>AwAUI 0.2.20+ 的 UIHost.ContentScale 提供整界面缩放（对应 Go 版 100/125/150%）。</summary>
+    private void ApplyUiScale()
+    {
+        var host = Root?.Host;
+        if (host is null)
+        {
+            return;
+        }
+        host.SetContentScale(int.TryParse(_scalePct, out var pct) ? pct / 100.0 : 1.0);
+    }
+
+    private void ChangeScale(string pct)
+    {
+        if (pct is not ("100" or "125" or "150"))
+        {
+            pct = "100";
+        }
+        _scalePct = pct;
+        if (_services is not null)
+        {
+            _services.Engine.ScalePct = pct;
+        }
+        ApplyUiScale();
+        PersistAppearance();
+        _rev.Value++;
     }
 
     protected override void OnMount()
@@ -55,6 +156,7 @@ public sealed partial class PeapodShell : Component
         {
             AppServices.UiDispatcher = root.Host?.Dispatcher;
             ArcTheme.Attach(root);
+            ApplyUiScale();
             // 系统深浅外观：框架提供 IAppearancePreference（Win32/macOS 有，无时保持浅色）。
             if (root.Host?.Window.GetFeature<IAppearancePreference>() is { } appearance)
             {
@@ -129,6 +231,8 @@ public sealed partial class PeapodShell : Component
         _services.Engine.Changed += OnEngineChanged;
         _subscribed = true;
         _services.Engine.SetLang(_lang.Value);
+        _services.Engine.ScalePct = _scalePct;
+        _services.Engine.ThemeMode = _themeMode.Value;
         return _services;
     }
 
@@ -201,6 +305,7 @@ public sealed partial class PeapodShell : Component
                     OnStart = engine.StartTask,
                     OnStop = () => engine.StopTask(),
                     OnCancelStart = engine.CancelStart,
+                    OnScaleChange = ChangeScale,
                     Changed = () => _rev.Value++,
                 },
                 stage,
@@ -250,12 +355,15 @@ public sealed partial class PeapodShell : Component
                     {
                         _lang.Value = v;
                         engine.SetLang(v);
+                        PersistAppearance();
                         _rev.Value++;
                     },
                     OnCycleTheme = () =>
                     {
                         _themeMode.Value = NextThemeMode(_themeMode.Value);
+                        engine.ThemeMode = _themeMode.Value;
                         ApplyTheme();
+                        PersistAppearance();
                         _rev.Value++;
                     },
                     OnToggleRecordings = () => _showRecordings.Value = !_showRecordings.Value,
