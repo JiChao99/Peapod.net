@@ -1,9 +1,21 @@
 # Windows 真机验证记录
 
-> 最近更新：2026-12-15（AwAUI 0.2.18 NuGet + Arc 0.1.9 + 手写组件胶水）
+> 最近更新：2026-12-21（AwAUI 0.2.26 NuGet + AwAUI.Arc 0.1.17 + AwAUI.Generators 0.2.26）
 > 环境：Windows 11 x64 · .NET SDK 11.0.101 · Edge WebView2 Runtime · GPU D3D11
 
-## 当前验证结论
+## 2026-12-21 复测（AwAUI 0.2.26）
+
+| 验证项 | 结果 | 备注 |
+| --- | --- | --- |
+| `dotnet build src/Peapod.App` | ✅ 0 warning / 0 error | `AwAUI.Generators` 生成 5 个 `*.Props.g.cs` |
+| `dotnet test tests/Peapod.Core.Tests` | ✅ 147/147 | Core 层 |
+| 启动 + MCP | ✅ | `initialize` → `peapod_start`（本地双页）→ `peapod_screenshot` → `peapod_stop`，stderr 无输出 |
+| 原生快照 | ✅ | `peapod_screenshot` 返回 1588×1119（150% DPI）、14,611 字节 PNG（`WebViewController.CaptureSnapshotAsync` 路径） |
+| 舞台 WebView 尺寸 | ✅ | 桌面模式容器补 `display:flex`，修复 WebView 高度塌陷为 1×1 |
+| 单实例 | ✅ | 主实例运行时启动副实例，副实例 5 秒内退出码 0，主实例保持运行 |
+| 界面缩放 / 偏好落盘 | ⚠️ 待人工点选确认 | 已接入 `UIHost.ContentScale` 与 `DesktopServices.Preferences`，本次仅构建验证 |
+
+## 当前验证结论（2026-12-15 基线）
 
 | 验证项 | 结果 | 备注 |
 | --- | --- | --- |
@@ -20,7 +32,7 @@
 | 批量截图/录制/录制浏览器/HTML 报告 | ⚠️ | 核心录制链路历史实测；浏览器/报告/回放端到端覆盖有限 |
 | `--software` 软件渲染 | ⚠️ | 可启动，但完整界面帧渲染有框架 NRE（F11） |
 | Linux 当前版本 | ⚠️ | 未复测 |
-| macOS | ❌ | 未运行；无 darwin 截图兜底 |
+| macOS | ❌ | 未运行；已接入原生快照，无屏幕抓取兜底 |
 
 ## 关键证据
 

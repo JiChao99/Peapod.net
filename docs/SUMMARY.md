@@ -1,7 +1,7 @@
 # Peapod（AwAUI / .NET 版）总览
 
 > ⚠️ **Preview**：项目仍在快速迭代，界面、功能、数据格式和架构都可能发生较大调整。
-> 最后更新：2026-12-14 ｜ 目标平台：Windows / macOS / Linux ｜ 原版：[JiChao99/peapod](https://github.com/JiChao99/peapod)
+> 最后更新：2026-12-21 ｜ 目标平台：Windows / macOS / Linux ｜ 原版：[JiChao99/peapod](https://github.com/JiChao99/peapod)
 
 ## 1. 项目是什么
 
@@ -17,22 +17,26 @@
 | --- | --- |
 | 构建 | ✅ `dotnet build src/Peapod.App` 0 warning / 0 error |
 | 单测 | ✅ Core 147/147 |
-| Windows 桌面 | ✅ 核心链路实测：双页渲染、导航跟随、操作同步、共享存储、MCP、诊断、主题 |
+| Windows 桌面 | ✅ 核心链路实测：双页渲染、导航跟随、操作同步、共享存储、MCP、诊断、主题；0.2.26 升级后复测启动与原生快照 |
 | Linux 桌面 | ⚠️ 旧构建验证过，当前版本未复测 |
-| macOS 桌面 | ❌ 未运行；截图兜底尚未实现 |
+| macOS 桌面 | ❌ 未运行；已接入 AwAUI 原生快照（无屏幕抓取兜底） |
 | 共享存储 | ✅ 已实测（AwAUI environment 复用） |
 | 软件渲染 `--software` | ⚠️ 可启动，但完整界面帧渲染仍有框架异常（F11） |
-| 界面缩放 100/125/150 | ❌ 未实现（依赖框架 UI 缩放） |
+| 界面缩放 100/125/150 | ✅ 已接入 `UIHost.ContentScale`（AwAUI 0.2.20+）；待人工点选确认 |
+| 截图 | ✅ 原生 `WebViewController.CaptureSnapshotAsync` 优先，屏幕抓取兜底；配置分辨率仍未驱动实际视口 |
+| 外观设置 | ✅ 语言 / 主题 / 缩放经 `AwAUI.Platform.DesktopServices.Preferences` 持久化 |
+| 单实例 | ✅ `AwAppBuilder.UseSingleInstance`（副实例转发参数后退出，不启动 MCP） |
 
 ## 3. 技术栈与版本
 
 | 组件 | 版本 / 方式 |
 | --- | --- |
-| `AwAUI` | NuGet `0.2.18`（含 `#32` 原生快照、`#33` origin 规范化） |
-| `AwAUI.Arc` | NuGet `0.1.9` |
+| `AwAUI` | NuGet `0.2.26`（含 `#32` 原生快照、`#42` GPU LCD 子像素、`#56` DirectWrite `gasp` 等） |
+| `AwAUI.Arc` | NuGet `0.1.17` |
+| `AwAUI.Generators` | NuGet `0.2.26` 分析器（`PrivateAssets="all"`） |
 | 运行时 | .NET SDK 11 / `net11.0` |
 | WebView | Windows WebView2 / Linux WebKitGTK / macOS WKWebView |
-| 组件胶水 | 不使用 `AwAUI.Generators`（无 NuGet 包）；5 个手写组件显式实现 `PropsEqual` / `AdoptProps` |
+| 组件胶水 | `AwAUI.Generators` 为 5 个 partial 组件生成 `PropsEqual`；`PeapodShell` 自定义 `AdoptProps` 维护引擎事件订阅 |
 
 框架全部通过 NuGet 引用，仓库不再依赖 `vendor/` 源码。
 
@@ -48,25 +52,28 @@ docs/               # 状态、验证、框架问题、发布说明
 
 ## 5. 最近完成的关键工作
 
-- 从 vendor 源码迁移到 NuGet：AwAUI `0.2.18` + AwAUI.Arc `0.1.9`，移除生成器依赖，手写组件 Props 胶水。
-- UI 刷新：Arc 自定义标题栏、Compact 密度、基础/专业模式、Field/Tooltip/NumberField/ScrollArea 等。
+- 升级到 AwAUI `0.2.26` + AwAUI.Arc `0.1.17`，接入 `AwAUI.Generators` 自动生成组件 `PropsEqual` 胶水。
+- 接入 WebView 原生快照（`CaptureSnapshotAsync`），屏幕抓取只作为回退；修复桌面模式 WebView 容器高度塌陷。
+- 实现界面缩放 100/125/150（`UIHost.SetContentScale`），并用 `PreferencesStore` 持久化语言/主题/缩放。
+- 启用单实例（`UseAppId` + `UseSingleInstance`），把 `AppServices` 创建延后到 `Application.Initialize()`，副实例不启动 MCP。
+- Windows GPU 窗口启用 `TextAntialiasing = Auto`（双源混合 LCD 子像素文字）。
 - 应用侧运行期优化：合并 UI 刷新、单次持锁快照、`input`/`scroll` 按帧合并、去掉导航等待泄漏、
   固定启动/停止操作栏、录制列表缓存。
-- F1 origin 规范化与 F6 原生快照已由 AwAUI 0.2.16 发布。
-- 清理历史补丁与过期文档，统一为当前状态说明。
 
-详细记录见 [`UPDATE-0.2.18.md`](UPDATE-0.2.18.md)。
+详细记录见 [`UPDATE-0.2.26.md`](UPDATE-0.2.26.md) 与 [`UPDATE-0.2.18.md`](UPDATE-0.2.18.md)。
 
 ## 6. 已知限制
 
 - 项目处于 Preview，接口和功能仍可能大改。
-- 界面缩放、--software 软件渲染、Peapod 接入原生快照 API、每页分辨率驱动实际视口尚未完成。
+- `--software` 软件渲染仍有框架异常（F11）；每页配置分辨率尚未驱动实际 WebView 视口（AwAUI 无设备指标覆盖 API）。
+- Windows 上 AwAUI 0.2.26 的 WebView2 尚未应用 `UserAgent`（0.3.0-preview.2 #145 才修复，见 `AWAUI-FIXES.md` G4）。
+- WebKitGTK 6 快照回读修复只在 0.2.27 / 0.3 preview（#110）；`v0.2.27` tag 未发布到 NuGet。
 - Linux 当前版本未复测；macOS 未运行。
 - 录制记录浏览器 / HTML 报告 / 回放端到端覆盖仍有限。
 - 裁剪发布下 MCP 仍受反射式 JSON 序列化限制（见 `PACKAGING-WINDOWS.md`）。
 
 ## 7. 后续路线
 
-1. 应用侧：补齐未端到端验证的回放/HTML 报告/批量截图/录制浏览器，完善每页分辨率与视口应用。
-2. 框架侧：软件渲染与渲染稳定性（F11）、UI 全局缩放（F8）、组件胶水生成器的 NuGet 分发。
-3. 平台侧：Linux 当前版本复测，macOS 首次运行与截图兜底。
+1. 应用侧：补齐未端到端验证的回放/HTML 报告/批量截图/录制浏览器，完善每页分辨率与视口应用（依赖框架 G5）。
+2. 框架侧：软件渲染与渲染稳定性（F11）、Linux teardown（F9）、WebKitGTK 6 快照（G6）、Win32 UA（G4）。
+3. 平台侧：Linux 当前版本复测，macOS 首次运行验证；评估 0.3 正式版迁移（统一 `Platform` 服务、`AwAUI.Desktop.App`、DevTools 面板）。
