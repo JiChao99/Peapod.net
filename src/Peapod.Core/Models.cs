@@ -12,10 +12,12 @@ public sealed class PageConfig
     public string Vars { get; set; } = string.Empty;
     public double ResW { get; set; } = 1280;
     public double ResH { get; set; } = 800;
+    /// <summary>页面文档开始时注入的用户脚本（最多 64 KiB）。</summary>
+    public string InjectJS { get; set; } = string.Empty;
 }
 
 /// <summary>设置表单解析后的一行：名称、URL、变体基址与分辨率。</summary>
-public sealed record ResolvedPage(string Name, string Url, string Base, double ResW, double ResH);
+public sealed record ResolvedPage(string Name, string Url, string Base, double ResW, double ResH, string InjectJS = "");
 
 /// <summary>启动一个任务所需的全部参数（面板与 MCP 共用）。</summary>
 public sealed class StartRequest
@@ -29,6 +31,10 @@ public sealed class StartRequest
     public bool Diagnostics { get; init; }
     /// <summary>记录派发的操作 + 每步截图。</summary>
     public bool Record { get; init; }
+    /// <summary>连续 input/scroll 的同步节奏（毫秒，0 = 即时，默认 100）。</summary>
+    public int SyncDelayMs { get; init; } = 100;
+    /// <summary>仅允许操作主页面：跟随页禁止手工操作，但同步回放与自动化仍工作。</summary>
+    public bool PrimaryOnly { get; init; }
 }
 
 /// <summary>面板/MCP 看到的一页只读视图。json 字段名是 peapod_status 契约（docs/mcp.md）。</summary>
@@ -74,6 +80,13 @@ public sealed class AppState
 
     [JsonPropertyName("recording")]
     public bool Recording { get; set; }
+
+    [JsonPropertyName("primaryOnly")]
+    public bool PrimaryOnly { get; set; }
+
+    [JsonPropertyName("syncDelayMs")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int SyncDelayMs { get; set; }
 
     [JsonPropertyName("recordSteps")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

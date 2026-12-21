@@ -31,13 +31,16 @@ public static class McpTools
                 "vars":{"type":"string","description":"Template-mode assignments, e.g. host=dev.example.com, lang=en."},
                 "path":{"type":"string","description":"Template-mode path appended to the rendered base; default /."},
                 "resW":{"type":"number","description":"Viewport width px, 200-3840."},
-                "resH":{"type":"number","description":"Viewport height px, 200-3840."}}}},
+                "resH":{"type":"number","description":"Viewport height px, 200-3840."},
+                "injectJS":{"type":"string","description":"Optional script injected at document start (max 64 KiB); may call window.peapod.emit(name, payload)."}}}},
               "template":{"type":"string","description":"Optional shared URL template with {placeholders}; empty = plain URLs."},
               "shareStorage":{"type":"boolean","description":"Share cookies & cache across pages."},
               "viewMode":{"type":"string","description":"desktop (single) or mobile (side by side); default desktop."},
               "userAgent":{"type":"string","description":"Full User-Agent string applied to every page, for device-sniffing tests. Empty = follow viewMode (mobile -> iPhone Safari, desktop -> engine default). Changes the UA only, not the rendering engine."},
               "diagnostics":{"type":"boolean","description":"Inject the console/network/error collector at document start (default false). peapod_diagnostics also enables it on demand; this flag captures early page-load activity."},
-              "record":{"type":"boolean","description":"Record every dispatched operation to a replayable script.jsonl and capture all pages after each step settles (default false). Artifacts land in the user's Pictures/Peapod/recordings folder; peapod_status reports recording/recordSteps/recordDir, and peapod_replay can re-enact the script later."}}}
+              "record":{"type":"boolean","description":"Record every dispatched operation to a replayable script.jsonl and capture all pages after each step settles (default false). Artifacts land in the user's Pictures/Peapod/recordings folder; peapod_status reports recording/recordSteps/recordDir, and peapod_replay can re-enact the script later."},
+              "primaryOnly":{"type":"boolean","description":"Block manual interaction on follower pages while keeping synchronized replay and host automation active (default false)."},
+              "syncDelayMs":{"type":"number","description":"Coalesce continuous input/scroll replay to at most one operation per interval in ms (0-2000, default 100)."}}}
             """),
 
         new("peapod_stop",
@@ -331,8 +334,13 @@ public static class McpTools
             }
             var resW = p["resW"]?.GetValue<double>() ?? 0;
             var resH = p["resH"]?.GetValue<double>() ?? 0;
+            var injectJS = p["injectJS"]?.GetValue<string>() ?? string.Empty;
+            if (System.Text.Encoding.UTF8.GetByteCount(injectJS) > PeapodEngine.MaxInjectJSBytes)
+            {
+                return (null, I18n.Tr(lang, "err.injectTooLong", PeapodEngine.MaxInjectJSBytes));
+            }
             pages.Add(new ResolvedPage(displayName, raw, bas,
-                PeapodEngine.ClampRes(resW, defW), PeapodEngine.ClampRes(resH, defH)));
+                PeapodEngine.ClampRes(resW, defW), PeapodEngine.ClampRes(resH, defH), injectJS));
         }
         var req = new StartRequest
         {
@@ -342,7 +350,30 @@ public static class McpTools
             UserAgent = ua,
             Diagnostics = args["diagnostics"]?.GetValue<bool>() ?? false,
             Record = args["record"]?.GetValue<bool>() ?? false,
+            PrimaryOnly = args["primaryOnly"]?.GetValue<bool>() ?? false,
+            SyncDelayMs = ParseSyncDelayMs(args["syncDelayMs"]),
         };
         return (req, null);
+    }
+
+    private static int ParseSyncDelayMs(JsonNode? node)
+    {
+        if (node is null)
+        {
+            return 100;
+        }
+        try
+        {
+            var ms = node.GetValue<double>();
+            if (double.IsNaN(ms) || double.IsInfinity(ms))
+            {
+                return 100;
+            }
+            return (int)Math.Clamp(ms, 0, 2000);
+        }
+        catch
+        {
+            return 100;
+        }
     }
 }

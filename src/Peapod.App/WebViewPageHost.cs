@@ -65,6 +65,14 @@ public sealed class WebViewPageHost : IPageHost
 
         Controller = new WebViewController(options);
         Controller.AddPreloadScript(Scripts.CapturePreload(_pageId));
+        if (!string.IsNullOrWhiteSpace(req.Page.InjectJS))
+        {
+            Controller.AddPreloadScript(Scripts.InjectedPreload(_pageId, req.Page.InjectJS));
+        }
+        if (req.Request.PrimaryOnly && !req.Page.IsPrimary)
+        {
+            Controller.AddPreloadScript(Scripts.PrimaryOnlyGuard("仅主页面可操作 · Primary page only"));
+        }
         if (req.Request.Diagnostics)
         {
             Controller.AddPreloadScript(Scripts.DiagPreload());

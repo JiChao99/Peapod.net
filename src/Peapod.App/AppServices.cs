@@ -68,7 +68,20 @@ public sealed class AppServices : IDisposable
         {
             return;
         }
-        if (payload is null || payload.Operation is null)
+        if (payload is null)
+        {
+            return;
+        }
+        if (string.Equals(payload.Type, "injectedEvent", StringComparison.Ordinal))
+        {
+            var err = Engine.InjectedEvent(pageId, origin, expected, payload.Name ?? string.Empty, payload.Payload ?? string.Empty);
+            if (err is not null && err != "injected event rate limit exceeded")
+            {
+                Console.Error.WriteLine($"[{pageId}] injected event rejected: {err}");
+            }
+            return;
+        }
+        if (payload.Operation is null)
         {
             return;
         }
@@ -87,9 +100,12 @@ public sealed class AppServices : IDisposable
     }
 }
 
-/// <summary>访客页面上报的载荷：{pageId, operation}。</summary>
+/// <summary>访客页面上报的载荷：{pageId, operation} 或注入脚本事件 {type, pageId, name, payload}。</summary>
 public sealed class CapturePayload
 {
+    public string? Type { get; set; }
     public string? PageId { get; set; }
     public Operation? Operation { get; set; }
+    public string? Name { get; set; }
+    public string? Payload { get; set; }
 }

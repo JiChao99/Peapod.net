@@ -20,10 +20,15 @@ public sealed partial class Stage : Component
     public Action<string>? OnSelect { get; set; }
     public Action? OnToggleRecordings { get; set; }
 
+    private readonly State<string?> _detailsId = new((string?)null);
+    private readonly State<string> _urlDraft = new(string.Empty);
+
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
 
     protected override Node Build()
     {
+        _ = _detailsId.Value;
+        _ = _urlDraft.Value;
         var pages = Pages;
         if (State.Status is "idle" or "cleanup-error" || pages.Count == 0)
         {
@@ -72,6 +77,7 @@ public sealed partial class Stage : Component
                 Children =
                 [
                     CardHeader(page, isActive, mobile),
+                    page.Id == _detailsId.Value ? UrlEditor(page) : new Div(),
                     new Div
                     {
                         Style = mobile
@@ -152,6 +158,46 @@ public sealed partial class Stage : Component
         };
     }
 
+    private Node UrlEditor(PageRecord page) => new Div
+    {
+        Style = "display:flex;align-items:flex-end;gap:8px;padding:8px 10px;border-top:1px solid var(--arc-border);background-color:var(--arc-surface);",
+        Children =
+        [
+            new Div
+            {
+                Style = "flex:1;min-width:0;display:flex;",
+                Children =
+                [
+                    new AwA.Arc.Input
+                    {
+                        Value = _urlDraft.Value,
+                        Placeholder = Tr("ui.page.urlLabel"),
+                        Size = ControlSize.Small,
+                        ValueChanged = v => _urlDraft.Value = v,
+                    },
+                ],
+            },
+            new Text(Tr("ui.page.urlHint"))
+            {
+                Style = "font-size:10px;color:var(--arc-text-muted);max-width:180px;",
+            },
+            new AwA.Arc.Button
+            {
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+                OnClick = _ =>
+                {
+                    var err = Engine.NavigatePage(page.Id, _urlDraft.Value);
+                    if (err is not null)
+                    {
+                        Engine.SetNotice(err);
+                    }
+                },
+                Children = [new Text(Tr("ui.page.urlOpen"))],
+            },
+        ],
+    };
+
     private Node CardHeader(PageRecord page, bool isActive, bool mobile)
     {
         var (label, variant) = page.Status switch
@@ -163,6 +209,7 @@ public sealed partial class Stage : Component
             _ => (Tr("page.loading"), BadgeVariant.Secondary),
         };
 
+        var locked = State.PrimaryOnly && !page.IsPrimary;
         var titleRow = new Div
         {
             Style = "display:flex;align-items:center;gap:7px;min-width:0;",
@@ -174,6 +221,9 @@ public sealed partial class Stage : Component
                     ? new Badge { Variant = BadgeVariant.Accent, Children = [new Text(Tr("ui.primaryTag"))] }
                     : new Div(),
                 new Badge { Variant = variant, ShowDot = true, Children = [new Text(label)] },
+                locked
+                    ? new Badge { Variant = BadgeVariant.Outline, Children = [new Text(Tr("ui.primaryOnly"))] }
+                    : new Div(),
                 new Text(page.Url)
                 {
                     Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0;",
@@ -181,6 +231,7 @@ public sealed partial class Stage : Component
             ],
         };
 
+        var detailsOpen = page.Id == _detailsId.Value;
         var actions = new Div
         {
             Style = "display:flex;align-items:center;gap:4px;flex:0 0 auto;",
@@ -192,12 +243,29 @@ public sealed partial class Stage : Component
                     {
                         Checked = page.SyncOn,
                         Label = Tr("ui.sync"),
+                        Disabled = locked,
                         CheckedChanged = v => Engine.SetSync(page.Id, v),
                     },
                 Ui.IconButton(
+                    detailsOpen ? ArcIcons.ChevronUp : ArcIcons.ChevronDown,
+                    Tr(detailsOpen ? "ui.page.collapse" : "ui.page.expand"),
+                    _ =>
+                    {
+                        if (detailsOpen)
+                        {
+                            _detailsId.Value = null;
+                        }
+                        else
+                        {
+                            _detailsId.Value = page.Id;
+                            _urlDraft.Value = page.Url;
+                        }
+                    }),
+                Ui.IconButton(
                     ArcIcons.RefreshCw,
                     Tr("ui.reload"),
-                    _ => Engine.ReloadPage(page.Id)),
+                    _ => Engine.ReloadPage(page.Id),
+                    disabled: locked),
             ],
         };
 

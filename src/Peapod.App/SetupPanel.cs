@@ -25,12 +25,16 @@ public sealed partial class SetupPanel : Component
     public Action? Changed { get; set; }
 
     private readonly State<string> _mode = new("basic");
+    private readonly State<bool> _bulkOpen = new(false);
+    private readonly State<string> _bulkText = new(string.Empty);
 
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
 
     protected override Node Build()
     {
         _ = _mode.Value;
+        _ = _bulkOpen.Value;
+        _ = _bulkText.Value;
         bool pro = _mode.Value == "pro";
         var running = State.Status is "running" or "starting" or "stopping";
         var templateMode = !string.IsNullOrWhiteSpace(Engine.Template);
@@ -123,17 +127,36 @@ public sealed partial class SetupPanel : Component
             Children =
             [
                 SectionLabelWithHelp(Tr("ui.pages", Engine.Configs.Count), templateMode ? Tr("ui.pages.hintTemplate") : Tr("ui.pages.hint")),
-                Ui.IconButton(
-                    ArcIcons.Plus,
-                    Tr("ui.addPage"),
-                    _ =>
-                    {
-                        Engine.AddPage();
-                        Refresh();
-                    },
-                    disabled: running || Engine.Configs.Count >= 10),
+                new Div
+                {
+                    Style = "display:flex;align-items:center;gap:4px;",
+                    Children =
+                    [
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Ghost,
+                            Size = ControlSize.Small,
+                            Disabled = running || templateMode,
+                            OnClick = _ => _bulkOpen.Value = !_bulkOpen.Value,
+                            Children = [new Text(Tr("ui.bulk.open"))],
+                        },
+                        Ui.IconButton(
+                            ArcIcons.Plus,
+                            Tr("ui.addPage"),
+                            _ =>
+                            {
+                                Engine.AddPage();
+                                Refresh();
+                            },
+                            disabled: running || Engine.Configs.Count >= 10),
+                    ],
+                },
             ],
         });
+        if (_bulkOpen.Value && !templateMode)
+        {
+            children.Add(BulkAddCard(running));
+        }
         for (var i = 0; i < Engine.Configs.Count; i++)
         {
             children.Add(PageRow(Engine.Configs[i], i, templateMode, running, pro));
@@ -194,6 +217,31 @@ public sealed partial class SetupPanel : Component
                 });
             }
 
+            // ---- 同步节奏 ----
+            children.Add(new Field
+            {
+                Label = Tr("ui.syncDelay"),
+                Description = Tr("ui.syncDelay.hint"),
+                Size = ControlSize.Small,
+                Children =
+                [
+                    new ArcSelect
+                    {
+                        Value = Engine.SyncDelay,
+                        Size = ControlSize.Small,
+                        Disabled = running,
+                        Options = PeapodEngine.SyncDelayOptions
+                            .Select(v => new SelectOption(v, Tr("ui.syncDelay." + v)))
+                            .ToList(),
+                        ValueChanged = v =>
+                        {
+                            Engine.SyncDelay = v;
+                            Refresh();
+                        },
+                    },
+                ],
+            });
+
             // ---- 存储与录制 ----
             children.Add(new Card
             {
@@ -210,6 +258,12 @@ public sealed partial class SetupPanel : Component
                                 Engine.ShareStorage,
                                 running,
                                 v => Engine.ShareStorage = v),
+                            OptionSwitch(
+                                Tr("ui.primaryOnly"),
+                                Tr("ui.primaryOnly.hint"),
+                                Engine.PrimaryOnly,
+                                running,
+                                v => Engine.PrimaryOnly = v),
                             OptionSwitch(
                                 Tr("ui.record"),
                                 Tr("ui.record.hint"),
@@ -347,6 +401,91 @@ public sealed partial class SetupPanel : Component
         };
     }
 
+    private Node BulkAddCard(bool running)
+    {
+        var lines = PeapodEngine.ParseUrlLines(_bulkText.Value);
+        var existing = Engine.Configs.Count;
+        var replace = Engine.Configs.All(c =>
+            string.IsNullOrWhiteSpace(c.Name) && string.IsNullOrWhiteSpace(c.Url) &&
+            string.IsNullOrWhiteSpace(c.Vars) && string.IsNullOrWhiteSpace(c.InjectJS) &&
+            c.ResW == Engine.ResW && c.ResH == Engine.ResH);
+        if (replace)
+        {
+            existing = 0;
+        }
+        var over = existing + lines.Count > 10;
+        var preview = over
+            ? Tr("err.bulkTooMany", lines.Count, existing)
+            : Tr("ui.bulk.preview", lines.Count, existing);
+        return new Card
+        {
+            Children =
+            [
+                new Div
+                {
+                    Style = "padding:10px;display:flex;flex-direction:column;gap:8px;",
+                    Children =
+                    [
+                        new Textarea
+                        {
+                            Value = _bulkText.Value,
+                            Placeholder = Tr("ui.bulk.placeholder"),
+                            Rows = 3,
+                            Disabled = running,
+                            ValueChanged = v =>
+                            {
+                                _bulkText.Value = v;
+                                Refresh();
+                            },
+                        },
+                        new Text(Tr("ui.bulk.hint"))
+                        {
+                            Style = "font-size:11px;line-height:1.45;color:var(--arc-text-muted);",
+                        },
+                        new Text(preview)
+                        {
+                            Style = $"font-size:11px;color:{(over ? "var(--arc-danger)" : "var(--arc-text-muted)")};",
+                        },
+                        new Div
+                        {
+                            Style = "display:flex;justify-content:flex-end;gap:6px;",
+                            Children =
+                            [
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Ghost,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => _bulkOpen.Value = false,
+                                    Children = [new Text(Tr("ui.cancel"))],
+                                },
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Primary,
+                                    Size = ControlSize.Small,
+                                    Disabled = running || lines.Count == 0 || over,
+                                    OnClick = _ =>
+                                    {
+                                        var (n, err) = Engine.BulkAddUrls(_bulkText.Value);
+                                        if (err is not null)
+                                        {
+                                            Engine.SetNotice(err);
+                                            return;
+                                        }
+                                        _bulkText.Value = string.Empty;
+                                        _bulkOpen.Value = false;
+                                        Engine.SetNotice(Tr("notice.bulkDone", n));
+                                        Refresh();
+                                    },
+                                    Children = [new Text(Tr("ui.bulk.generate"))],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+    }
+
     private Node PageRow(PageConfig cfg, int index, bool templateMode, bool running, bool pro)
     {
         var label = index == 0 ? Tr("ui.page.primary") : Tr("ui.page.n", index + 1);
@@ -373,17 +512,35 @@ public sealed partial class SetupPanel : Component
                                 : new Div(),
                         ],
                     },
-                    index == 0
-                        ? new Div()
-                        : Ui.IconButton(
-                            ArcIcons.Trash2,
-                            Tr("ui.page.remove"),
-                            _ =>
-                            {
-                                Engine.RemovePage(cfg.Id);
-                                Refresh();
-                            },
-                            disabled: running || Engine.Configs.Count <= 2),
+                    new Div
+                    {
+                        Style = "display:flex;align-items:center;gap:2px;",
+                        Children =
+                        [
+                            Engine.Configs.Count < 10
+                                ? Ui.IconButton(
+                                    ArcIcons.Copy,
+                                    Tr("ui.page.copy"),
+                                    _ =>
+                                    {
+                                        Engine.DuplicatePage(cfg.Id);
+                                        Refresh();
+                                    },
+                                    disabled: running)
+                                : new Div(),
+                            index == 0
+                                ? new Div()
+                                : Ui.IconButton(
+                                    ArcIcons.Trash2,
+                                    Tr("ui.page.remove"),
+                                    _ =>
+                                    {
+                                        Engine.RemovePage(cfg.Id);
+                                        Refresh();
+                                    },
+                                    disabled: running || Engine.Configs.Count <= 2),
+                        ],
+                    },
                 ],
             },
             new ArcInput
@@ -422,6 +579,22 @@ public sealed partial class SetupPanel : Component
         }
         if (pro)
         {
+            cardChildren.Add(new Field
+            {
+                Label = Tr("ui.injectJS"),
+                Size = ControlSize.Small,
+                Children =
+                [
+                    new Textarea
+                    {
+                        Value = cfg.InjectJS,
+                        Placeholder = Tr("ui.injectJS.placeholder"),
+                        Rows = 2,
+                        Disabled = running,
+                        ValueChanged = v => cfg.InjectJS = v,
+                    },
+                ],
+            });
             cardChildren.Add(new Div
             {
                 Style = "display:flex;gap:8px;min-width:0;",

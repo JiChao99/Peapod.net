@@ -262,6 +262,102 @@ public static class Scripts
           })();
         """;
 
+    /// <summary>注入脚本桥：提供 window.peapod.emit 事件上报（限流）并在文档开始执行用户脚本。</summary>
+    public static string InjectedPreload(string pageId, string script)
+    {
+        if (string.IsNullOrWhiteSpace(script))
+        {
+            return string.Empty;
+        }
+        var pageIdJson = System.Text.Json.JsonSerializer.Serialize(pageId);
+        var sourceJson = System.Text.Json.JsonSerializer.Serialize(script);
+        return $$"""
+        (() => {
+          const PAGE_ID = {{pageIdJson}};
+          const INJECT_SOURCE = {{sourceJson}};
+          const MAX_PAYLOAD = 4000;
+          let tokens = 50;
+          let tokenAt = Date.now();
+          const takeToken = () => {
+            const now = Date.now();
+            tokens = Math.min(50, tokens + (now - tokenAt) * 20 / 1000);
+            tokenAt = now;
+            if (tokens < 1) return false;
+            tokens--;
+            return true;
+          };
+          const clip = (s, max) => {
+            const text = String(s ?? '');
+            return text.length <= max ? text : text.slice(0, max);
+          };
+          try {
+            const peapod = window.peapod || (window.peapod = {});
+            peapod.pageId = PAGE_ID;
+            peapod.emit = function(name, payload) {
+              if (!takeToken()) return Promise.resolve(false);
+              let text;
+              try {
+                text = JSON.stringify(payload === undefined ? null : payload);
+                if (!text) text = 'null';
+                if (text.length > MAX_PAYLOAD) text = text.slice(0, MAX_PAYLOAD);
+              } catch (_) {
+                text = JSON.stringify({ error: 'payload is too large or not serializable' });
+              }
+              try {
+                if (window.awaui && typeof window.awaui.postMessage === 'function') {
+                  window.awaui.postMessage(JSON.stringify({
+                    type: 'injectedEvent',
+                    pageId: PAGE_ID,
+                    name: clip(name === undefined || name === null || name === '' ? 'event' : String(name), 64),
+                    payload: clip(text, MAX_PAYLOAD)
+                  }));
+                  return Promise.resolve(true);
+                }
+              } catch (_) {}
+              return Promise.resolve(false);
+            };
+          } catch (err) {
+            console.error('[Peapod inject bridge]', err);
+          }
+          try {
+            const factory = new Function('return (async () => {\n' + INJECT_SOURCE + '\n})();\n//# sourceURL=peapod-inject.js');
+            Promise.resolve(factory()).catch((err) => console.error('[Peapod inject]', err));
+          } catch (err) {
+            console.error('[Peapod inject]', err);
+          }
+        })();
+        """;
+    }
+
+    /// <summary>仅允许操作主页面时注入到跟随页的拦截层：阻断可信用户输入，但放行脚本回放。</summary>
+    public static string PrimaryOnlyGuard(string label)
+    {
+        var labelJson = System.Text.Json.JsonSerializer.Serialize(label);
+        return $$"""
+        (() => {
+          try {
+            if (window.__peapodPrimaryOnly) return;
+            window.__peapodPrimaryOnly = true;
+            const BLOCK = ['click','dblclick','mousedown','mouseup','mousemove','pointerdown','pointerup','pointermove','wheel','touchstart','touchmove','keydown','keypress','keyup','beforeinput','input','change','submit','contextmenu','dragstart'];
+            const guard = (e) => {
+              if (e && e.isTrusted) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+              }
+            };
+            for (const type of BLOCK) window.addEventListener(type, guard, true);
+            const host = document.createElement('div');
+            host.setAttribute('data-peapod-primary-only', '1');
+            host.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:auto;';
+            const shadow = host.attachShadow({ mode: 'closed' });
+            shadow.innerHTML = '<style>div{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.08);cursor:not-allowed;font:600 12px system-ui,sans-serif}span{padding:6px 12px;border-radius:999px;background:rgba(20,20,20,.82);color:#fff;box-shadow:0 2px 10px rgba(0,0,0,.25)}</style><div><span>' + {{labelJson}} + '</span></div>';
+            const attach = () => { if (document.documentElement && !host.isConnected) document.documentElement.appendChild(host); };
+            if (document.documentElement) attach(); else document.addEventListener('DOMContentLoaded', attach, { once: true });
+          } catch (_) {}
+        })();
+        """;
+    }
+
     /// <summary>
     /// 轻量、按需的诊断收集器：有界环形缓冲保存 console、未捕获错误与网络活动，
     /// 通过 window.__peapodDiag 读取。自带幂等守卫，重复注入不会二次包裹。

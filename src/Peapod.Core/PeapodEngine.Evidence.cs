@@ -259,7 +259,7 @@ public sealed partial class PeapodEngine
                 {
                     return false;
                 }
-                if (p.SyncOn && (p.Queue.Reader.Count > 0 || p.Replaying))
+                if (p.SyncOn && (p.Queue.Count > 0 || p.Replaying))
                 {
                     return false;
                 }
@@ -401,7 +401,7 @@ public sealed partial class PeapodEngine
                 {
                     p.NavPendingAt = DateTime.UtcNow;
                 }
-                if (p.Queue.Writer.TryWrite(op))
+                if (p.Queue.Push(op))
                 {
                     return true;
                 }
@@ -459,6 +459,10 @@ public sealed partial class PeapodEngine
             if (p.NavError is not null)
             {
                 outMap["navError"] = p.NavError;
+            }
+            if (p.InjectedEvents.Count > 0)
+            {
+                outMap["injectedEvents"] = p.InjectedEvents.ToArray();
             }
         }
         if (host is null)
