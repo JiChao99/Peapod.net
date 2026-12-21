@@ -97,6 +97,7 @@ public sealed partial class SetupPanel : Component
             [
                 new SegmentedOption("desktop", Tr("ui.viewMode.desktop")),
                 new SegmentedOption("mobile", Tr("ui.viewMode.mobile")),
+                new SegmentedOption("free", Tr("ui.viewMode.free")),
             ],
             ValueChanged = v =>
             {
@@ -132,6 +133,32 @@ public sealed partial class SetupPanel : Component
                 Refresh();
             },
         });
+
+        // ---- 最近 MCP 调用 ----
+        var mcpCalls = Engine.McpCallsSnapshot();
+        if (mcpCalls.Count > 0)
+        {
+            children.Add(SectionLabel(Tr("ui.mcpLog")));
+            foreach (var call in mcpCalls.AsEnumerable().Reverse().Take(5))
+            {
+                children.Add(new Div
+                {
+                    Style = "display:flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid var(--arc-border);border-radius:8px;font-size:11px;background-color:var(--arc-surface);",
+                    Children =
+                    [
+                        new Text(call.At) { Style = "color:var(--arc-text-muted);" },
+                        new Text(call.Name) { Style = "font-weight:600;white-space:nowrap;" },
+                        new Badge
+                        {
+                            Key = "mcp-" + call.At + "-" + call.Name,
+                            Variant = call.Ok ? BadgeVariant.Success : BadgeVariant.Danger,
+                            Children = [new Text(call.Ok ? "OK" : "ERR")],
+                        },
+                        new Text(call.Detail) { Style = "flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--arc-text-muted);" },
+                    ],
+                });
+            }
+        }
 
         // ---- 最近任务 ----
         if (_recents.Value.Count > 0)

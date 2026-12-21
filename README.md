@@ -19,20 +19,31 @@
 | 分类 | 功能 | 状态 |
 | --- | --- | --- |
 | 同步 | 主页面操作（click/input/change/select/scroll/submit）广播到同步页 | ✅ 核心路径实测（input/scroll 按帧合并） |
+| 同步 | 同步节奏（即时 / 100 / 250 / 500 ms） | ✅ `OperationQueue` 合并 + 节流，MCP `syncDelayMs` |
 | 同步 | 每页独立同步开关、失败暂停并显示错误码 | ✅ |
+| 同步 | 仅允许操作主页面 | ✅ 跟随页注入输入拦截层，回放/自动化不受影响 |
 | 同步 | 导航跟随（同站 URL 映射到各页变体基址，含模板路径前缀） | ✅ 实测 |
 | 变体 | URL 模板 `{placeholder}` + 每页变量/路径 | ✅ 单测覆盖 |
-| 变体 | 桌面 / 移动（同屏多页）视图模式 | ✅ 实测 |
-| 变体 | 每页分辨率 200–3840 配置 | ⚠️ 表单/录制已保存字段，尚未完整接入页面实际视口尺寸 |
+| 变体 | 桌面 / 移动（同屏多页）/ 自由画布（拖动、缩放、吸附、适应窗口） | ✅ 自由画布已接入；整张画布截图 `canvas.png` |
+| 变体 | 批量添加 URL、复制页面、运行中编辑 URL | ✅ 已接入 |
+| 变体 | 每页分辨率 200–3840 配置 | ⚠️ 表单/录制已保存字段，AwAUI 无视口覆盖 API，尚未驱动实际视口尺寸 |
 | 变体 | User-Agent 预设（iPhone/iPad/Android/Chrome/Edge/Firefox/Safari/自定义） | ⚠️ 单测覆盖；AwAUI 0.2.26 的 Win32 WebView2 尚未应用 UA（0.3 preview #145 才修复，见 AWAUI-FIXES G4） |
+| 变体 | 每页 JS 注入（`injectJS` + `window.peapod.emit`） | ✅ 文档开始执行，事件进入 `peapod_diagnostics.injectedEvents` |
 | 存储 | 共享存储 / 每页独立临时 profile（停任务删目录） | ✅ 实测（Win32 environment 复用） |
+| 存储 | 配置方案与最近任务 | ✅ `Pictures/Peapod/profiles`、`recent-tasks.json` |
 | 证据 | 批量截图 / 录制步骤截图 | ✅ 原生 `CaptureSnapshotAsync` 优先（Win32/Linux/macOS），屏幕区域抓取兜底；配置分辨率尚未驱动实际视口 |
 | 证据 | 操作录制：`session.json` + `script.jsonl` + `steps/NNNN/*.png` + `summary.json` | ✅ 核心路径实测 |
+| 证据 | 录制弹窗捕获：`dialogs.jsonl` + DOM 弹窗截图 + 原生 alert/confirm/prompt 文本 | ✅ 已接入录制浏览器与 HTML 报告 |
+| 证据 | 验证断言（text/DOM/URL/HTTP/Console）+ 自然语言断言 + HTML 报告 | ✅ 面板与 MCP `peapod_verify` 共用引擎 |
+| 证据 | 页面差异对比（标题/正文/截图 + 只看有差异） | ✅ 已接入 |
+| 证据 | 流程步骤时间线 / 证据面板 | ✅ 已接入 |
 | 证据 | 录制记录浏览器 / HTML 报告导出 / 脚本回放 | ⚠️ 代码与单测已有，端到端覆盖仍有限 |
-| 自动化 | MCP 服务端（10 个 `peapod_*` 工具、Bearer token、本机发现文件） | ✅ 实测 |
-| 自动化 | `peapod_diagnostics` 验收诊断（title/text/console/network/navError/httpStatus） | ✅ 实测 |
-| 日常 | 中/英双语、system/light/dark 主题 | ✅ 实测；语言/主题/缩放经 AwAUI `PreferencesStore` 持久化 |
+| 自动化 | MCP 服务端（11 个 `peapod_*` 工具、Bearer token、本机发现文件、活动日志） | ✅ 实测 |
+| 自动化 | `peapod_diagnostics` 验收诊断（title/text/console/network/navError/httpStatus/injectedEvents） | ✅ 实测 |
+| 自动化 | MCP 本机/私网导航警告与免警告名单 | ✅ 已接入 `peapod_start`/`peapod_navigate`/`peapod_status` |
+| 日常 | 中/英双语、system/light/dark 主题 | ✅ 实测；语言/主题/缩放/任务默认值/MCP 策略经 AwAUI `PreferencesStore` 持久化 |
 | 日常 | 界面缩放 100/125/150 | ✅ 已接入 AwAUI `UIHost.ContentScale`（待人工点选确认） |
+| 日常 | 设置对话框（外观 / 任务默认值 / MCP 警告策略） | ✅ Arc Tabs 组件 |
 | 日常 | 单实例 | ✅ `AwAppBuilder.UseSingleInstance`（副实例不启动 MCP） |
 | 渲染 | `--software` 软件渲染 | ⚠️ 可启动，但完整界面帧渲染仍有框架异常（F11）；默认走 GPU |
 
@@ -50,6 +61,7 @@
 | [docs/VERIFY-WINDOWS.md](docs/VERIFY-WINDOWS.md) | Windows 真机验证记录与截图索引 |
 | [docs/AWAUI-FIXES.md](docs/AWAUI-FIXES.md) | AwAUI 框架侧剩余缺陷、0.2.26 不支持的能力与 0.3 预览记录 |
 | [docs/UPDATE-0.2.26.md](docs/UPDATE-0.2.26.md) | AwAUI 0.2.19–0.2.26 更新摘要、Peapod 接入项与验证记录 |
+| [docs/GO-ALIGNMENT.md](docs/GO-ALIGNMENT.md) | 对齐 Go 版的 21 项功能清单、验证与剩余差距 |
 | [docs/UPDATE-0.2.18.md](docs/UPDATE-0.2.18.md) | AwAUI 0.2.18 NuGet 迁移、手写组件胶水与 UI 刷新记录 |
 | [docs/PACKAGING-WINDOWS.md](docs/PACKAGING-WINDOWS.md) | Windows 裁剪/单文件发布体积实测与 AOT 说明 |
 | [docs/BLOCKERS.md](docs/BLOCKERS.md) | 平台环境、线程模型与已知踩坑记录 |
@@ -136,6 +148,8 @@ DISPLAY=:99 scripts/run-dev.sh
 - 软件渲染路径（`--software`）在完整界面上仍有框架渲染异常。
 - 每页分辨率已保存在配置与录制里，但 AwAUI 0.2.26 没有 WebView 视口/设备指标覆盖 API，尚未驱动实际页面视口（G5）。
 - Windows 上 AwAUI 0.2.26 的 Win32 WebView2 尚未应用 `UserAgent`（0.3.0-preview.2 #145 才修复，G4）。
+- AwAUI WebView 0.2.26 不支持逐页网络模拟（离线/延迟/带宽），也没有应用内签名更新器 API。
+- 界面仅提供简体中文 / English，暂未补齐繁體中文 / 日本語；自由画布为基础版（拖动/缩放/吸附/适应窗口）。
 - WebKitGTK 6 原生快照回读修复只在 0.2.27 / 0.3 preview（#110）；`v0.2.27` tag 未发布到 NuGet。
 - Linux 当前版本未复测；macOS 尚未运行。
 

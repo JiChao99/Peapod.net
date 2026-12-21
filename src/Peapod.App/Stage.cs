@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using AwA.Arc;
+using AwAUI.Platform;
 using AwAUI.UI;
 using AwAUI.WebView;
 using Peapod.Core;
@@ -23,6 +24,14 @@ public sealed partial class Stage : Component
 
     private readonly State<string?> _detailsId = new((string?)null);
     private readonly State<string> _urlDraft = new(string.Empty);
+    private readonly State<double> _guideX = new(-1);
+    private readonly State<double> _guideY = new(-1);
+    private string? _dragId;
+    private long _dragPointer;
+    private double _dragStartX, _dragStartY, _dragOrigX, _dragOrigY;
+    private string? _resizeId;
+    private long _resizePointer;
+    private double _resizeStartX, _resizeOrigW;
 
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
 
@@ -30,6 +39,8 @@ public sealed partial class Stage : Component
     {
         _ = _detailsId.Value;
         _ = _urlDraft.Value;
+        _ = _guideX.Value;
+        _ = _guideY.Value;
         var pages = Pages;
         if (State.Status is "idle" or "cleanup-error" || pages.Count == 0)
         {
@@ -57,6 +68,17 @@ public sealed partial class Stage : Component
         }
 
         var mobile = State.Status == "running" && Engine.TaskViewMode == "mobile";
+        var free = State.Status == "running" && Engine.TaskViewMode == "free";
+        double contentW = 0, contentH = 0;
+        if (free)
+        {
+            foreach (var p in pages)
+            {
+                var h = p.CanvasW * p.ResH / Math.Max(1, p.ResW) + PeapodEngine.CanvasHeaderHeight;
+                contentW = Math.Max(contentW, p.CanvasX + p.CanvasW + 24);
+                contentH = Math.Max(contentH, p.CanvasY + h + 24);
+            }
+        }
         var children = new NodeList();
         var z = 1;
         foreach (var page in pages)
@@ -66,41 +88,49 @@ public sealed partial class Stage : Component
                 continue;
             }
             var isActive = page.Id == State.ActiveId;
-            var wrapperStyle = mobile
-                ? "display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--arc-border);border-radius:14px;overflow:hidden;background-color:var(--arc-surface);"
-                : $"position:absolute;inset:0;z-index:{(isActive ? 100 : z)};display:flex;flex-direction:column;min-height:0;overflow:hidden;border:1px solid var(--arc-border);border-radius:14px;background-color:var(--arc-surface);";
+            var canvasH = page.CanvasW * page.ResH / Math.Max(1, page.ResW) + PeapodEngine.CanvasHeaderHeight;
+            var wrapperStyle = free
+                ? $"position:absolute;left:{page.CanvasX:0.#}px;top:{page.CanvasY:0.#}px;width:{page.CanvasW:0.#}px;height:{canvasH:0.#}px;z-index:{(isActive ? 100 : z)};display:flex;flex-direction:column;min-height:0;overflow:hidden;border:1px solid var(--arc-border);border-radius:14px;background-color:var(--arc-surface);box-shadow:var(--arc-shadow-floating);"
+                : mobile
+                    ? "display:flex;flex-direction:column;min-width:0;min-height:0;border:1px solid var(--arc-border);border-radius:14px;overflow:hidden;background-color:var(--arc-surface);"
+                    : $"position:absolute;inset:0;z-index:{(isActive ? 100 : z)};display:flex;flex-direction:column;min-height:0;overflow:hidden;border:1px solid var(--arc-border);border-radius:14px;background-color:var(--arc-surface);";
             z++;
 
+            var cardChildren = new NodeList
+            {
+                CardHeader(page, isActive, mobile, free),
+                page.Id == _detailsId.Value ? UrlEditor(page) : new Div(),
+                new Div
+                {
+                    Style = mobile
+                        ? "flex:1;min-height:360px;position:relative;border-top:1px solid var(--arc-border);"
+                        : "flex:1;min-height:0;position:relative;display:flex;flex-direction:column;",
+                    Children =
+                    [
+                        new WebView
+                        {
+                            Key = "web-" + page.Id,
+                            Controller = host.Controller,
+                            Source = host.InitialUri,
+                            AutoFreezeOnOverlay = true,
+                            Style = mobile
+                                ? "position:absolute;inset:0;width:100%;height:100%;"
+                                : "flex:1;width:100%;min-height:0;border-top:1px solid var(--arc-border);",
+                        },
+                    ],
+                },
+                page.LastError is not null ? ErrorRow(page.LastError) : new Div(),
+                page.NavError is not null ? NavErrorRow(page.NavError) : new Div(),
+            };
+            if (free)
+            {
+                cardChildren.Add(ResizeHandle(page));
+            }
             children.Add(new Div
             {
                 Key = page.Id,
                 Style = wrapperStyle,
-                Children =
-                [
-                    CardHeader(page, isActive, mobile),
-                    page.Id == _detailsId.Value ? UrlEditor(page) : new Div(),
-                    new Div
-                    {
-                        Style = mobile
-                            ? "flex:1;min-height:360px;position:relative;border-top:1px solid var(--arc-border);"
-                            : "flex:1;min-height:0;position:relative;display:flex;flex-direction:column;",
-                        Children =
-                        [
-                            new WebView
-                            {
-                                Key = "web-" + page.Id,
-                                Controller = host.Controller,
-                                Source = host.InitialUri,
-                                AutoFreezeOnOverlay = true,
-                                Style = mobile
-                                    ? "position:absolute;inset:0;width:100%;height:100%;"
-                                    : "flex:1;width:100%;min-height:0;border-top:1px solid var(--arc-border);",
-                            },
-                        ],
-                    },
-                    page.LastError is not null ? ErrorRow(page.LastError) : new Div(),
-                    page.NavError is not null ? NavErrorRow(page.NavError) : new Div(),
-                ],
+                Children = cardChildren,
             });
         }
 
@@ -111,7 +141,7 @@ public sealed partial class Stage : Component
             Style = "flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;border-bottom:1px solid var(--arc-border);background-color:var(--arc-surface);",
             Children =
             [
-                new Text(mobile ? Tr("ui.mobile.title", pages.Count) : Tr("ui.desktop.title"))
+                new Text(mobile ? Tr("ui.mobile.title", pages.Count) : free ? Tr("ui.canvas.title", pages.Count) : Tr("ui.desktop.title"))
                 {
                     Style = "font-size:13px;font-weight:600;color:var(--arc-foreground);",
                 },
@@ -149,6 +179,24 @@ public sealed partial class Stage : Component
                             Tr("ui.shot.button"),
                             _ => Engine.ScreenshotAll(),
                             disabled: State.Status != "running"),
+                        free
+                            ? Ui.IconButton(
+                                ArcIcons.Maximize2,
+                                Tr("ui.canvas.fit"),
+                                _ =>
+                                {
+                                    var size = Root?.Host?.Window.ClientSize;
+                                    Engine.FitCanvasLayout(
+                                        Math.Max(320, (size?.Width ?? 1200) - 420),
+                                        Math.Max(320, (size?.Height ?? 800) - 160));
+                                })
+                            : new Div(),
+                        free
+                            ? Ui.IconButton(
+                                ArcIcons.Image,
+                                Tr("ui.canvas.shot"),
+                                e => { _ = CanvasCapture.CaptureCanvasAsync(Engine, Lang); })
+                            : new Div(),
                         Ui.IconButton(
                             ArcIcons.Database,
                             Tr("ui.rec.toggle"),
@@ -158,6 +206,44 @@ public sealed partial class Stage : Component
             ],
         };
 
+        if (free)
+        {
+            var inner = new NodeList(children);
+            if (_guideX.Value >= 0)
+            {
+                inner.Add(new Div
+                {
+                    Style = $"position:absolute;left:{_guideX.Value:0.#}px;top:0;width:1px;height:{contentH:0.#}px;background-color:var(--arc-accent);opacity:.75;pointer-events:none;",
+                });
+            }
+            if (_guideY.Value >= 0)
+            {
+                inner.Add(new Div
+                {
+                    Style = $"position:absolute;left:0;top:{_guideY.Value:0.#}px;width:{contentW:0.#}px;height:1px;background-color:var(--arc-accent);opacity:.75;pointer-events:none;",
+                });
+            }
+            return new Div
+            {
+                Style = "flex:1;min-width:0;min-height:0;display:flex;flex-direction:column;background-color:var(--arc-background);",
+                Children =
+                [
+                    header,
+                    new Div
+                    {
+                        Style = "flex:1;min-width:0;max-width:100%;min-height:0;overflow:auto;position:relative;",
+                        Children =
+                        [
+                            new Div
+                            {
+                                Style = $"position:relative;width:{contentW:0.#}px;height:{contentH:0.#}px;min-width:100%;min-height:100%;",
+                                Children = inner,
+                            },
+                        ],
+                    },
+                ],
+            };
+        }
         var containerStyle = mobile
             ? "flex:1;min-width:0;max-width:100%;min-height:0;overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));grid-auto-rows:minmax(360px,1fr);gap:12px;align-content:stretch;"
             : "flex:1;min-width:0;max-width:100%;min-height:0;position:relative;overflow:hidden;padding:12px;";
@@ -217,7 +303,7 @@ public sealed partial class Stage : Component
         ],
     };
 
-    private Node CardHeader(PageRecord page, bool isActive, bool mobile)
+    private Node CardHeader(PageRecord page, bool isActive, bool mobile, bool free)
     {
         var (label, variant) = page.Status switch
         {
@@ -290,10 +376,121 @@ public sealed partial class Stage : Component
 
         return new Div
         {
-            Style = "display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;background-color:var(--arc-surface);cursor:pointer;",
+            Style = $"display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 10px;background-color:var(--arc-surface);cursor:{(free ? "move" : "pointer")};",
             OnClick = _ => OnSelect?.Invoke(page.Id),
+            OnPointerDown = free ? e => OnHeaderPointerDown(page, e) : null,
+            OnPointerMove = free ? e => OnHeaderPointerMove(page, e) : null,
+            OnPointerUp = free ? e => OnHeaderPointerUp(page, e) : null,
             Children = [titleRow, actions],
         };
+    }
+
+    private Node ResizeHandle(PageRecord page) => new Div
+    {
+        Style = "position:absolute;right:4px;bottom:4px;width:22px;height:22px;border-radius:6px;display:flex;align-items:center;justify-content:center;background-color:var(--arc-surface);border:1px solid var(--arc-border-strong);color:var(--arc-text-muted);cursor:nwse-resize;z-index:120;",
+        OnPointerDown = e => OnResizeDown(page, e),
+        OnPointerMove = e => OnResizeMove(page, e),
+        OnPointerUp = e => OnResizeUp(page, e),
+        Children = [new Icon(ArcIcons.Maximize2) { Size = "12px" }],
+    };
+
+    private void OnHeaderPointerDown(PageRecord page, PointerEvent e)
+    {
+        if (e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+        _dragId = page.Id;
+        _dragPointer = e.PointerId;
+        _dragStartX = e.Position.X;
+        _dragStartY = e.Position.Y;
+        _dragOrigX = page.CanvasX;
+        _dragOrigY = page.CanvasY;
+        e.CurrentTarget?.SetPointerCapture(e.PointerId);
+        OnSelect?.Invoke(page.Id);
+    }
+
+    private void OnHeaderPointerMove(PageRecord page, PointerEvent e)
+    {
+        if (_dragId != page.Id || _dragPointer != e.PointerId)
+        {
+            return;
+        }
+        var x = Math.Max(0, _dragOrigX + (e.Position.X - _dragStartX));
+        var y = Math.Max(0, _dragOrigY + (e.Position.Y - _dragStartY));
+        var h = page.CanvasW * page.ResH / Math.Max(1, page.ResW) + PeapodEngine.CanvasHeaderHeight;
+        var others = Pages.Where(p => p.Id != page.Id).ToList();
+        var (sx, gx) = SnapAxis(x, page.CanvasW, others.Select(o => o.CanvasX).Concat(others.Select(o => o.CanvasX + o.CanvasW)).Concat(others.Select(o => o.CanvasX + o.CanvasW / 2)));
+        var (sy, gy) = SnapAxis(y, h, others.Select(o => o.CanvasY).Concat(others.Select(o => o.CanvasY + o.CanvasW * o.ResH / Math.Max(1, o.ResW) + PeapodEngine.CanvasHeaderHeight)).Concat(others.Select(o => o.CanvasY + (o.CanvasW * o.ResH / Math.Max(1, o.ResW) + PeapodEngine.CanvasHeaderHeight) / 2)));
+        _guideX.Value = gx;
+        _guideY.Value = gy;
+        Engine.SetCanvasLayout(page.Id, sx, sy, page.CanvasW);
+    }
+
+    private void OnHeaderPointerUp(PageRecord page, PointerEvent e)
+    {
+        if (_dragId != page.Id || _dragPointer != e.PointerId)
+        {
+            return;
+        }
+        _dragId = null;
+        _guideX.Value = -1;
+        _guideY.Value = -1;
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+    }
+
+    private void OnResizeDown(PageRecord page, PointerEvent e)
+    {
+        if (e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+        _resizeId = page.Id;
+        _resizePointer = e.PointerId;
+        _resizeStartX = e.Position.X;
+        _resizeOrigW = page.CanvasW;
+        e.CurrentTarget?.SetPointerCapture(e.PointerId);
+    }
+
+    private void OnResizeMove(PageRecord page, PointerEvent e)
+    {
+        if (_resizeId != page.Id || _resizePointer != e.PointerId)
+        {
+            return;
+        }
+        var w = Math.Clamp(_resizeOrigW + (e.Position.X - _resizeStartX), PeapodEngine.CanvasMinWidth, PeapodEngine.CanvasMaxWidth);
+        Engine.SetCanvasLayout(page.Id, page.CanvasX, page.CanvasY, w);
+    }
+
+    private void OnResizeUp(PageRecord page, PointerEvent e)
+    {
+        if (_resizeId != page.Id || _resizePointer != e.PointerId)
+        {
+            return;
+        }
+        _resizeId = null;
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+    }
+
+    private static (double Value, double Guide) SnapAxis(double value, double size, IEnumerable<double> targets)
+    {
+        var best = 6.0;
+        var result = value;
+        var guide = -1.0;
+        foreach (var target in targets)
+        {
+            foreach (var edge in new[] { value, value + size, value + size / 2 })
+            {
+                var diff = target - edge;
+                if (Math.Abs(diff) < best)
+                {
+                    best = Math.Abs(diff);
+                    result = value + diff;
+                    guide = target;
+                }
+            }
+        }
+        return (Math.Max(0, result), guide);
     }
 
     private static Node ErrorRow(SyncError error) => new Div

@@ -24,8 +24,12 @@
 | 软件渲染 `--software` | ⚠️ 可启动，但完整界面帧渲染仍有框架异常（F11） |
 | 界面缩放 100/125/150 | ✅ 已接入 `UIHost.ContentScale`（AwAUI 0.2.20+）；待人工点选确认 |
 | 截图 | ✅ 原生 `WebViewController.CaptureSnapshotAsync` 优先，屏幕抓取兜底；配置分辨率仍未驱动实际视口 |
-| 外观设置 | ✅ 语言 / 主题 / 缩放经 `AwAUI.Platform.DesktopServices.Preferences` 持久化 |
+| 外观设置 | ✅ 语言 / 主题 / 缩放 / 任务默认值 / MCP 警告策略经 `AwAUI.Platform.DesktopServices.Preferences` 持久化 |
 | 单实例 | ✅ `AwAppBuilder.UseSingleInstance`（副实例转发参数后退出，不启动 MCP） |
+| 同步控制 | ✅ 同步节奏（0/100/250/500 ms）、仅主页面可操作、每页 JS 注入 |
+| 设置与变体 | ✅ 批量添加、复制页面、运行中改 URL、配置方案、最近任务、自由画布、整张画布截图 |
+| 验证与证据 | ✅ 验证/自然语言断言、`peapod_verify`、页面差异、流程时间线、证据面板、录制弹窗捕获 |
+| 自动化 | ✅ MCP 本机/私网导航警告与免警告名单、MCP 活动日志 |
 
 ## 3. 技术栈与版本
 
@@ -60,7 +64,7 @@ docs/               # 状态、验证、框架问题、发布说明
 - 应用侧运行期优化：合并 UI 刷新、单次持锁快照、`input`/`scroll` 按帧合并、去掉导航等待泄漏、
   固定启动/停止操作栏、录制列表缓存。
 
-详细记录见 [`UPDATE-0.2.26.md`](UPDATE-0.2.26.md) 与 [`UPDATE-0.2.18.md`](UPDATE-0.2.18.md)。
+详细记录见 [`UPDATE-0.2.26.md`](UPDATE-0.2.26.md)、[`GO-ALIGNMENT.md`](GO-ALIGNMENT.md) 与 [`UPDATE-0.2.18.md`](UPDATE-0.2.18.md)。
 
 ## 6. 已知限制
 

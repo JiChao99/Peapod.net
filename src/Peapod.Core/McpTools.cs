@@ -35,7 +35,7 @@ public static class McpTools
                 "injectJS":{"type":"string","description":"Optional script injected at document start (max 64 KiB); may call window.peapod.emit(name, payload)."}}}},
               "template":{"type":"string","description":"Optional shared URL template with {placeholders}; empty = plain URLs."},
               "shareStorage":{"type":"boolean","description":"Share cookies & cache across pages."},
-              "viewMode":{"type":"string","description":"desktop (single) or mobile (side by side); default desktop."},
+              "viewMode":{"type":"string","description":"desktop (single), mobile (side by side) or free (free canvas); default desktop."},
               "userAgent":{"type":"string","description":"Full User-Agent string applied to every page, for device-sniffing tests. Empty = follow viewMode (mobile -> iPhone Safari, desktop -> engine default). Changes the UA only, not the rendering engine."},
               "diagnostics":{"type":"boolean","description":"Inject the console/network/error collector at document start (default false). peapod_diagnostics also enables it on demand; this flag captures early page-load activity."},
               "record":{"type":"boolean","description":"Record every dispatched operation to a replayable script.jsonl and capture all pages after each step settles (default false). Artifacts land in the user's Pictures/Peapod/recordings folder; peapod_status reports recording/recordSteps/recordDir, and peapod_replay can re-enact the script later."},
@@ -315,7 +315,7 @@ public static class McpTools
                 return (null, I18n.Tr(lang, "err.primaryURL", err));
             }
         }
-        var mode = args["viewMode"]?.GetValue<string>() == "mobile" ? "mobile" : "desktop";
+        var mode = args["viewMode"]?.GetValue<string>() is { } vm && vm is "mobile" or "free" ? vm : "desktop";
         var ua = args["userAgent"]?.GetValue<string>()?.Trim() ?? string.Empty;
         if (ua.Length == 0)
         {

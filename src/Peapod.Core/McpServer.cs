@@ -339,6 +339,7 @@ public sealed class McpServer : IDisposable
                     var name = parameters?["name"]?.GetValue<string>() ?? string.Empty;
                     var arguments = parameters?["arguments"] as JsonObject ?? new JsonObject();
                     var callResult = await McpTools.CallAsync(_engine, name, arguments).ConfigureAwait(false);
+                    _engine.RecordMcpCall(name, !callResult.IsError, callResult.Text);
                     var content = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = callResult.Text } };
                     if (callResult.ImagePng is not null)
                     {

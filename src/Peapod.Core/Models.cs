@@ -21,7 +21,8 @@ public sealed class PageConfig
 }
 
 /// <summary>设置表单解析后的一行：名称、URL、变体基址与分辨率。</summary>
-public sealed record ResolvedPage(string Name, string Url, string Base, double ResW, double ResH, string InjectJS = "");
+public sealed record ResolvedPage(string Name, string Url, string Base, double ResW, double ResH, string InjectJS = "",
+    double CanvasX = 0, double CanvasY = 0, double CanvasW = 0);
 
 /// <summary>启动一个任务所需的全部参数（面板与 MCP 共用）。</summary>
 public sealed class StartRequest
@@ -60,6 +61,13 @@ public sealed record ReplayState(
     [property: JsonPropertyName("total")] int Total,
     [property: JsonPropertyName("skipped")] int Skipped,
     [property: JsonPropertyName("error")] string? Error);
+
+/// <summary>面板里显示的最近 MCP 调用记录。</summary>
+public sealed record McpCallEntry(
+    [property: System.Text.Json.Serialization.JsonPropertyName("at")] string At,
+    [property: System.Text.Json.Serialization.JsonPropertyName("name")] string Name,
+    [property: System.Text.Json.Serialization.JsonPropertyName("ok")] bool Ok,
+    [property: System.Text.Json.Serialization.JsonPropertyName("detail")] string Detail);
 
 /// <summary>面板渲染与 peapod_status 载荷的全部状态。</summary>
 public sealed class AppState

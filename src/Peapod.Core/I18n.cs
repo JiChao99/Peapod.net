@@ -76,7 +76,8 @@ public static class I18n
         ["ui.viewMode"] = "视图模式",
         ["ui.viewMode.desktop"] = "桌面（单页）",
         ["ui.viewMode.mobile"] = "移动（同屏多页）",
-        ["ui.viewMode.hint"] = "桌面模式叠放当前页；移动模式同屏并排显示所有页面",
+        ["ui.viewMode.free"] = "自由画布",
+        ["ui.viewMode.hint"] = "桌面模式叠放当前页；移动模式同屏并排；自由画布可拖动与缩放页面",
         ["ui.ua"] = "User-Agent（设备模拟）",
         ["ui.ua.default"] = "默认 · 跟随视图模式",
         ["ui.ua.iphone"] = "iPhone · Safari",
@@ -302,6 +303,12 @@ public static class I18n
         ["settings.save"] = "保存",
         ["settings.cancel"] = "取消",
         ["notice.settingsSaved"] = "设置已保存",
+        ["ui.canvas.title"] = "自由画布 · {0} 个页面",
+        ["ui.canvas.fit"] = "适应窗口",
+        ["ui.canvas.shot"] = "整张画布截图",
+        ["notice.canvasShot"] = "画布截图已保存：{0}",
+        ["err.canvasShot"] = "画布截图失败：{0}",
+        ["ui.mcpLog"] = "MCP 活动",
     };
 
     private static readonly Dictionary<string, string> En = new()
@@ -345,7 +352,8 @@ public static class I18n
         ["ui.viewMode"] = "View mode",
         ["ui.viewMode.desktop"] = "Desktop (single)",
         ["ui.viewMode.mobile"] = "Mobile (multi)",
-        ["ui.viewMode.hint"] = "Desktop stacks pages and shows the active one; Mobile shows every page side by side",
+        ["ui.viewMode.free"] = "Free canvas",
+        ["ui.viewMode.hint"] = "Desktop stacks pages and shows the active one; Mobile shows every page side by side; Free canvas lets you drag and resize pages",
         ["ui.ua"] = "User-Agent (device)",
         ["ui.ua.default"] = "Default · follows view mode",
         ["ui.ua.iphone"] = "iPhone · Safari",
@@ -571,6 +579,12 @@ public static class I18n
         ["settings.save"] = "Save",
         ["settings.cancel"] = "Cancel",
         ["notice.settingsSaved"] = "Settings saved",
+        ["ui.canvas.title"] = "Free canvas · {0} pages",
+        ["ui.canvas.fit"] = "Fit to window",
+        ["ui.canvas.shot"] = "Capture canvas",
+        ["notice.canvasShot"] = "Canvas screenshot saved: {0}",
+        ["err.canvasShot"] = "Canvas screenshot failed: {0}",
+        ["ui.mcpLog"] = "MCP activity",
     };
     private static readonly Dictionary<string, Dictionary<string, string>> Catalogs = new()
     {

@@ -47,6 +47,9 @@ public sealed class PageRecord
     public string Base { get; set; } = string.Empty;
     public double ResW { get; set; }
     public double ResH { get; set; }
+    public double CanvasX { get; set; }
+    public double CanvasY { get; set; }
+    public double CanvasW { get; set; }
     public string InjectJS { get; set; } = string.Empty;
     public bool Diagnostics { get; set; }
     public readonly List<InjectedEvent> InjectedEvents = [];
@@ -138,6 +141,37 @@ public sealed partial class PeapodEngine
     private NavigationPolicy _navPolicy = NavigationPolicy.Default;
     public bool McpWarnPrivate { get; private set; } = true;
     public string McpPrivateAllowlist { get; private set; } = string.Empty;
+
+    private readonly List<McpCallEntry> _mcpCalls = [];
+    private readonly object _mcpCallsGate = new();
+
+    public void RecordMcpCall(string name, bool ok, string detail)
+    {
+        var clipped = (detail ?? string.Empty).Replace('\r', ' ').Replace('\n', ' ');
+        if (clipped.Length > 160)
+        {
+            clipped = clipped[..160];
+        }
+        lock (_mcpCallsGate)
+        {
+            _mcpCalls.Add(new McpCallEntry(
+                DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                name, ok, clipped));
+            if (_mcpCalls.Count > 20)
+            {
+                _mcpCalls.RemoveRange(0, _mcpCalls.Count - 20);
+            }
+        }
+        PushState();
+    }
+
+    public List<McpCallEntry> McpCallsSnapshot()
+    {
+        lock (_mcpCallsGate)
+        {
+            return _mcpCalls.ToList();
+        }
+    }
 
     public void SetNavigationPolicy(bool warnPrivate, string? allowlist)
     {
@@ -420,7 +454,8 @@ public sealed partial class PeapodEngine
             {
                 return (new StartRequest(), Tr("err.injectTooLong", MaxInjectJSBytes));
             }
-            pages.Add(new ResolvedPage(CfgName(cfg, i), raw, bas, ClampRes(cfg.ResW, ResW), ClampRes(cfg.ResH, ResH), injectJS));
+            pages.Add(new ResolvedPage(CfgName(cfg, i), raw, bas, ClampRes(cfg.ResW, ResW), ClampRes(cfg.ResH, ResH), injectJS,
+                cfg.CanvasX, cfg.CanvasY, cfg.CanvasW));
         }
         var req = new StartRequest
         {
@@ -697,6 +732,7 @@ public sealed partial class PeapodEngine
             }).ConfigureAwait(false);
         }
 
+        var canvasDefaults = CanvasDefaultLayouts(req);
         for (var i = 0; i < req.Pages.Count; i++)
         {
             lock (_mu)
@@ -709,6 +745,7 @@ public sealed partial class PeapodEngine
             }
             var rp = req.Pages[i];
             var id = "p" + (i + 1).ToString(CultureInfo.InvariantCulture);
+            var layout = canvasDefaults[i];
             var page = new PageRecord(TimeSpan.FromMilliseconds(req.SyncDelayMs))
             {
                 Id = id,
@@ -717,6 +754,9 @@ public sealed partial class PeapodEngine
                 Base = rp.Base,
                 ResW = rp.ResW,
                 ResH = rp.ResH,
+                CanvasX = layout.X,
+                CanvasY = layout.Y,
+                CanvasW = layout.W,
                 Status = "loading",
                 SyncOn = true,
                 IsPrimary = i == 0,
@@ -774,6 +814,12 @@ public sealed partial class PeapodEngine
                 if (i == 0)
                 {
                     _primaryId = id;
+                }
+                if (i < Configs.Count && req.ViewMode == "free")
+                {
+                    Configs[i].CanvasX = page.CanvasX;
+                    Configs[i].CanvasY = page.CanvasY;
+                    Configs[i].CanvasW = page.CanvasW;
                 }
             }
             _ = ReplayWorkerAsync(page);

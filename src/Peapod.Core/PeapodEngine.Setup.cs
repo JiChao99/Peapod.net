@@ -217,6 +217,92 @@ public sealed partial class PeapodEngine
         }
     }
 
+    // ---------------------------------------------------------------- 自由画布布局
+
+    private const double CanvasMargin = 24;
+    private const double CanvasDefaultWidth = 420;
+    public const double CanvasMinWidth = 240;
+    public const double CanvasMaxWidth = 1280;
+    public const double CanvasHeaderHeight = 40;
+
+    private static List<(double X, double Y, double W)> CanvasDefaultLayouts(StartRequest req)
+    {
+        var result = new List<(double, double, double)>(req.Pages.Count);
+        var cols = req.Pages.Count <= 1 ? 1 : req.Pages.Count <= 4 ? 2 : 3;
+        for (var i = 0; i < req.Pages.Count; i++)
+        {
+            var rp = req.Pages[i];
+            if (req.ViewMode == "free" && rp.CanvasW > 0)
+            {
+                result.Add((Math.Max(0, rp.CanvasX), Math.Max(0, rp.CanvasY), Math.Clamp(rp.CanvasW, CanvasMinWidth, CanvasMaxWidth)));
+                continue;
+            }
+            var col = i % cols;
+            var row = i / cols;
+            var w = CanvasDefaultWidth;
+            var h = w * rp.ResH / Math.Max(1, rp.ResW) + CanvasHeaderHeight;
+            var x = CanvasMargin + col * (w + CanvasMargin);
+            var y = CanvasMargin + row * (h + CanvasMargin);
+            result.Add((x, y, w));
+        }
+        return result;
+    }
+
+    public void SetCanvasLayout(string pageId, double x, double y, double w)
+    {
+        lock (_mu)
+        {
+            if (!_pages.TryGetValue(pageId, out var p) || p.Closed)
+            {
+                return;
+            }
+            p.CanvasX = Math.Max(0, x);
+            p.CanvasY = Math.Max(0, y);
+            p.CanvasW = Math.Clamp(w, CanvasMinWidth, CanvasMaxWidth);
+            var idx = _order.IndexOf(pageId);
+            if (idx >= 0 && idx < Configs.Count)
+            {
+                Configs[idx].CanvasX = p.CanvasX;
+                Configs[idx].CanvasY = p.CanvasY;
+                Configs[idx].CanvasW = p.CanvasW;
+            }
+        }
+        PushState();
+    }
+
+    public void FitCanvasLayout(double availableWidth, double availableHeight)
+    {
+        lock (_mu)
+        {
+            var pages = _order.Select(id => _pages.GetValueOrDefault(id)).Where(p => p is not null && !p.Closed).Cast<PageRecord>().ToList();
+            if (pages.Count == 0)
+            {
+                return;
+            }
+            double minX = pages.Min(p => p.CanvasX), minY = pages.Min(p => p.CanvasY);
+            double maxX = pages.Max(p => p.CanvasX + p.CanvasW);
+            double maxY = pages.Max(p => p.CanvasY + p.CanvasW * p.ResH / Math.Max(1, p.ResW) + CanvasHeaderHeight);
+            var contentW = Math.Max(1, maxX - minX);
+            var contentH = Math.Max(1, maxY - minY);
+            var scale = Math.Min(availableWidth / contentW, availableHeight / contentH);
+            scale = Math.Clamp(scale, 0.2, 1.0);
+            foreach (var p in pages)
+            {
+                p.CanvasX = (p.CanvasX - minX) * scale + CanvasMargin;
+                p.CanvasY = (p.CanvasY - minY) * scale + CanvasMargin;
+                p.CanvasW = Math.Clamp(p.CanvasW * scale, CanvasMinWidth, CanvasMaxWidth);
+                var idx = _order.IndexOf(p.Id);
+                if (idx >= 0 && idx < Configs.Count)
+                {
+                    Configs[idx].CanvasX = p.CanvasX;
+                    Configs[idx].CanvasY = p.CanvasY;
+                    Configs[idx].CanvasW = p.CanvasW;
+                }
+            }
+        }
+        PushState();
+    }
+
     // ---------------------------------------------------------------- 注入脚本事件
 
     private readonly Dictionary<string, (double Tokens, DateTime At)> _injectTokens = new(StringComparer.Ordinal);
