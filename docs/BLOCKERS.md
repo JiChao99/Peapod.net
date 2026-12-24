@@ -1,7 +1,7 @@
 # 平台与运行注意事项
 
 > 本文只保留当前仍有参考价值的平台环境、线程模型与已知踩坑。
-> 2026-12-21：已升级到 AwAUI `0.2.26` / AwAUI.Arc `0.1.17` / AwAUI.Generators `0.2.26` NuGet 包，不再使用 vendor 源码与本地补丁。
+> 2026-12-25：已升级到 AwAUI `0.3.16` / AwAUI.Arc `0.3.7` / AwAUI.Generators `0.3.16` NuGet 包；WebView 改用 `AwAUI.WebView.Desktop` 运行期选择后端。
 
 ## Linux
 
@@ -16,13 +16,14 @@
 WebKitGTK 对象有线程亲和性：`Navigate` / `Reload` / `EvaluateScriptAsync` /
 `ClearBrowsingDataAsync` / `Dispose` 必须回到 UI 线程。`WebViewPageHost` 通过
 `AppServices.UiDispatcher`（`OnUi` / `OnUiAsync`）统一调度；清理任务在后台延迟删除 profile 目录，
-避免 WebKit 子进程尚未退出时删目录。
+避免 WebKit 子进程尚未退出时删目录。0.3.6 起框架也会在 `LinuxWebViewBackend` 释放时取消未决操作（#153）。
 
 ### 已知不稳定项
 
 多 WebView 反复 start/stop 偶发 native 崩溃仍未完全定位，需后续压测取证。
-当前版本（AwAUI 0.2.26 NuGet）尚未在 Linux 真机复测。
-WebKitGTK 6 的原生快照回读修复（`GdkTexture`）只在 0.2.27 / 0.3 preview（#110）中，0.2.26 上可能退回 X11 屏幕抓取。
+当前版本（AwAUI 0.3.16 NuGet）尚未在 Linux 真机复测。
+WebKitGTK 6 的原生快照回读修复（`GdkTexture`，#110）已包含在 0.3.16；Linux 下 WebView 后端由 `AwAUI.WebView.Desktop` 运行期选择，
+Wayland 会话由 `.UseWebView()` 自动切到 GTK 宿主（仍待真机复测）。
 
 ## Windows
 
@@ -35,15 +36,14 @@ AwAUI v0.2.11+ 已能在非 STA 时给出 `ThreadingModelUnsupported` 诊断，�
 
 - Win32 `WebMessageReceived` 的 `sourceOrigin` 由 AwAUI 0.2.16+（NuGet）规范化，无需本地补丁。
 - 共享存储依赖上游 `v0.2.11` 的 profile environment 复用，已在 Windows 实测两页同时 `ready`。
-- **User-Agent 限制**：AwAUI 0.2.26 的 Win32 后端未实现 `WebViewCreationOptions.UserAgent`（Linux / macOS 已实现），
-  所以 Windows 上 Peapod 的 UA 预设目前不会改变实际 WebView2 请求头；该修复（#145）在 0.3.0-preview.2。详见 `docs/AWAUI-FIXES.md` G4。
-- 原生快照（WebView2 `CapturePreview`）已在 0.2.16+ 提供，Peapod 已接入为首选截图路径。
+- **User-Agent**：AwAUI 0.3.16 的 Win32 后端已应用 `WebViewCreationOptions.UserAgent`（#145）；本轮烟测页面 `navigator.userAgent` 返回自定义 UA。
+- 原生快照（WebView2 `CapturePreview`）已在 0.2.16+ 提供，Peapod 已接入为首选截图路径；0.3.16 仍只输出当前原生视图尺寸 PNG。
 
 ### 渲染路径
 
 默认使用 GPU（D3D11），并在 Windows 上设置 `WindowOptions.TextAntialiasing = TextAntialiasingMode.Auto`
-启用 GPU 双源混合 LCD 子像素文字（跟随系统 ClearType / RGB-BGR 排列，0.2.26 #42）。
-`--software` 软件渲染在完整界面上仍会在帧渲染阶段抛异常（框架 F11），目前只建议使用 GPU 路径。
+启用 GPU 双源混合 LCD 子像素文字（注意：0.3.16 尚未包含 CHANGELOG `[Unreleased]` 的 GPU ClearType #228 修复，当前可能仍为灰度）。
+`--software` 软件渲染在 0.3.16 已包含旧 F11 的稳定性修复，本轮 Windows 启动与完整界面渲染烟测通过；框架仍按 `--software` / `AWAUI_RENDERER=software` 自动识别。
 
 ### 单实例与偏好
 
@@ -53,13 +53,13 @@ AwAUI v0.2.11+ 已能在非 STA 时给出 `ThreadingModelUnsupported` 诊断，�
 
 ## macOS
 
-代码路径仍未真机运行。AwAUI 0.2.26 的 macOS WKWebView 后端已声明 `SnapshotCapture` 并实现 `takeSnapshotWithConfiguration:`，
-Peapod 的 `WebViewPageHost` 已优先调用原生 `CaptureSnapshotAsync`，因此不再需要 `PlatformCapture` 的 darwin 屏幕抓取分支。
-另：0.2.26 不包含 0.2.27/0.3 preview 的 WKWebView 标题变更监听（#60），页面标题更新可能滞后。
+代码路径仍未真机运行。AwAUI 0.3.16 的 macOS WKWebView 后端已声明 `SnapshotCapture` 并实现 `takeSnapshotWithConfiguration:`，
+Peapod 的 `WebViewPageHost` 已优先调用原生 `CaptureSnapshotAsync`，因此不再需要 `PlatformCapture` 的 darwin 屏幕抓取分支；
+0.3.16 已包含 WKWebView 标题变更监听（#60）。
 
 ## 截图兜底
 
 `WebViewPageHost.CaptureAsync` 首选 AwAUI 原生快照（`WebViewController.CaptureSnapshotAsync` → `PngCodec.Encode`）；
 仅当后端不支持或调用失败时，才回退到 `PlatformCapture` 的屏幕区域抓取（Windows GDI BitBlt / Linux X11 XGetImage）。
 屏幕抓取依赖窗口可见且未被遮挡，也无法按配置分辨率归一化。
-另外 AwAUI 0.2.26 没有 WebView 视口/设备指标覆盖 API，每页配置的分辨率（`resW` / `resH`）仍未驱动实际 CSS 视口（见 `docs/AWAUI-FIXES.md` G5）。
+另外 AwAUI 0.3.16 仍没有 WebView 视口/设备指标覆盖 API，每页配置的分辨率（`resW` / `resH`）仍未驱动实际 CSS 视口（见 `docs/AWAUI-FIXES.md` G5）。

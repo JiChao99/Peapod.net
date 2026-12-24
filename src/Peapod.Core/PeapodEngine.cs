@@ -952,6 +952,16 @@ public sealed partial class PeapodEngine
             }
         }
         string sharedDir;
+        lock (_mu)
+        {
+            sharedDir = _sharedProfileDir;
+            _sharedProfileDir = string.Empty;
+        }
+        if (sharedDir.Length > 0)
+        {
+            // 先删共享临时 profile，再公布 idle，保证停止任务返回时会话数据已清理。
+            await Task.Run(() => TryDeleteDirectory(sharedDir)).ConfigureAwait(false);
+        }
         CancellationTokenSource? startCts;
         lock (_mu)
         {
@@ -969,8 +979,6 @@ public sealed partial class PeapodEngine
             _startCts = null;
             _taskViewMode = string.Empty;
             _lastRequest = null;
-            sharedDir = _sharedProfileDir;
-            _sharedProfileDir = string.Empty;
             if (failed)
             {
                 _status = "cleanup-error";
@@ -981,10 +989,6 @@ public sealed partial class PeapodEngine
                 _status = "idle";
                 _message = string.Empty;
             }
-        }
-        if (sharedDir.Length > 0)
-        {
-            await Task.Run(() => TryDeleteDirectory(sharedDir)).ConfigureAwait(false);
         }
         startCts?.Dispose();
         PushState();

@@ -56,12 +56,17 @@
 
 验证：`dotnet build src/Peapod.App` 0 warning / 0 error；`dotnet test tests/Peapod.Core.Tests` 203/203 通过；CLI 烟雾验证 `--version`、`help`、`skill`、`mcp` 本地 `initialize`/`tools/list` 输出。
 
+## 第 4 轮：升级 AwAUI 0.3.16（2026-12-25）
+
+- 框架升级：AwAUI 0.2.26 → 0.3.16，AwAUI.Arc 0.1.17 → 0.3.7；WebView 改用 `AwAUI.WebView.Desktop` 运行期后端选择与 `.UseWebView()`。
+- 组合根改用 `.UseDevToolsPanel()` / `Run<PeapodApplication>`，删除过时 API 与平台条件 WebView 注册。
+- 已验证：Win32 自定义 User-Agent 生效、原生快照、验证、GPU 与 `--software` 界面渲染、MCP 惰性启停；详见 `UPDATE-0.3.16.md`。
+
 ## 仍待处理 / AwAUI 暂不支持
 
-- **Win32 WebView2 UserAgent**：AwAUI 0.2.26 仍未在 Windows 应用 `WebViewCreationOptions.UserAgent`（0.3.0-preview.2 #145 才修复，见 `AWAUI-FIXES.md` G4）。
-- **每页分辨率驱动实际视口**：AwAUI WebView 没有设备指标覆盖 API（G5），配置分辨率仍只保存/录制。
-- **逐页网络模拟**（离线/延迟/带宽）：AwAUI WebView 0.2.26 没有对应 API，Go 版 Windows WebView2 的该能力暂无法对齐。
-- **应用内签名更新检查**：Go 版依赖 MyGo updater；AwAUI 0.2.26 没有对应签名更新器 API，暂未实现。
+- **每页分辨率驱动实际视口**：AwAUI 0.3.16 WebView 仍没有设备指标覆盖 API（G5），配置分辨率仍只保存/录制。
+- **逐页网络模拟**（离线/延迟/带宽）：AwAUI 0.3.16 WebView 没有对应 API，Go 版 Windows WebView2 的该能力暂无法对齐（G9）。
+- **应用内签名更新检查**：Go 版依赖 MyGo updater；AwAUI 0.3.16 没有对应签名更新器 API，暂未实现（G10）。
+- **配置分辨率/最近帧截图**：0.3.16 `CaptureSnapshotAsync` 仍仅有当前视图 PNG，窗口最小化/隐藏时可能超时（G11）。
 - **自由画布细节**：当前支持拖动/缩放/吸附/适应窗口，尚未实现多选、层级快捷键、画布缩放比例控制与更细的对齐吸附。
-- **既有框架限制**：`--software` 渲染（F11）、Linux teardown（F9）、WebKitGTK 6 快照（G6）、`AwAUI.WebView.Desktop` 仅 Linux 后端（G3）等仍见 `AWAUI-FIXES.md`。
-- Linux / macOS 真机仍未复测。
+- **其他**：0.3.17 及 GPU ClearType（#228）等尚未进入 NuGet 0.3.16；Linux / macOS 真机仍未复测。
