@@ -92,9 +92,21 @@ namespace Peapod
             {
                 try
                 {
-                    // WinExe 默认没有控制台；从终端启动 CLI 子命令时附着到父控制台，
-                    // 标准输入输出已被重定向（管道/文件）时该调用失败但不影响读写。
-                    AttachConsole(-1);
+                    // WinExe 默认没有控制台；从终端启动 CLI 子命令时附着到父控制台。
+                    // 标准输入输出已被重定向（管道/文件）时保持原句柄，不覆盖。
+                    if (AttachConsole(-1) && args[0] != "mcp")
+                    {
+                        if (!Console.IsOutputRedirected)
+                        {
+                            var conout = new FileStream("CONOUT$", FileMode.Open, FileAccess.Write);
+                            Console.SetOut(new StreamWriter(conout, new UTF8Encoding(false)) { AutoFlush = true });
+                        }
+                        if (!Console.IsErrorRedirected)
+                        {
+                            var conerr = new FileStream("CONOUT$", FileMode.Open, FileAccess.Write);
+                            Console.SetError(new StreamWriter(conerr, new UTF8Encoding(false)) { AutoFlush = true });
+                        }
+                    }
                 }
                 catch
                 {
@@ -112,6 +124,8 @@ namespace Peapod
                     return code;
                 }
                 Cli.TryRun(args, Console.In, Console.Out, Console.Error, out var exitCode);
+                Console.Out.Flush();
+                Console.Error.Flush();
                 return exitCode;
             }
             catch (Exception ex)

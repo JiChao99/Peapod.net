@@ -1,5 +1,7 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Peapod.Core;
@@ -91,15 +93,110 @@ public static class Cli
         {
             throw new InvalidOperationException("cannot resolve the Peapod executable path");
         }
-        var psi = new ProcessStartInfo
+        var workDir = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory;
+        if (OperatingSystem.IsWindows())
         {
-            FileName = exe,
-            UseShellExecute = false,
-            WorkingDirectory = Path.GetDirectoryName(exe) ?? Environment.CurrentDirectory,
-        };
-        using var proc = Process.Start(psi);
+            StartDetachedWindows(exe, workDir);
+        }
+        else
+        {
+            // Unix：重定向到 /dev/null 并让子进程脱离当前 stdio 管道，避免 shim 退出后
+            // MCP 客户端仍因为子进程持有管道而等待 EOF。
+            var psi = new ProcessStartInfo
+            {
+                FileName = "/bin/sh",
+                UseShellExecute = false,
+                WorkingDirectory = workDir,
+            };
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("cd \"$1\" && exec \"$2\" </dev/null >/dev/null 2>&1 &");
+            psi.ArgumentList.Add("sh");
+            psi.ArgumentList.Add(workDir);
+            psi.ArgumentList.Add(exe);
+            using var shell = Process.Start(psi)
+                ?? throw new InvalidOperationException("could not start the Peapod process");
+            shell.WaitForExit(5000);
+        }
         return Task.CompletedTask;
     }
+
+    private static void StartDetachedWindows(string exe, string workDir)
+    {
+        const uint createNewProcessGroup = 0x00000200;
+        const uint detachedProcess = 0x00000008;
+        var si = new StartupInfo { cb = Marshal.SizeOf<StartupInfo>() };
+        var cmd = new StringBuilder("\"" + exe + "\"");
+        if (!CreateProcessW(
+                exe,
+                cmd,
+                IntPtr.Zero,
+                IntPtr.Zero,
+                false,
+                createNewProcessGroup | detachedProcess,
+                IntPtr.Zero,
+                workDir,
+                ref si,
+                out var pi))
+        {
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "could not start Peapod");
+        }
+        if (pi.hProcess != IntPtr.Zero)
+        {
+            CloseHandle(pi.hProcess);
+        }
+        if (pi.hThread != IntPtr.Zero)
+        {
+            CloseHandle(pi.hThread);
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct StartupInfo
+    {
+        public int cb;
+        public IntPtr lpReserved;
+        public IntPtr lpDesktop;
+        public IntPtr lpTitle;
+        public int dwX;
+        public int dwY;
+        public int dwXSize;
+        public int dwYSize;
+        public int dwXCountChars;
+        public int dwYCountChars;
+        public int dwFillAttribute;
+        public int dwFlags;
+        public short wShowWindow;
+        public short cbReserved2;
+        public IntPtr lpReserved2;
+        public IntPtr hStdInput;
+        public IntPtr hStdOutput;
+        public IntPtr hStdError;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessInformation
+    {
+        public IntPtr hProcess;
+        public IntPtr hThread;
+        public int dwProcessId;
+        public int dwThreadId;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern bool CreateProcessW(
+        string? lpApplicationName,
+        StringBuilder lpCommandLine,
+        IntPtr lpProcessAttributes,
+        IntPtr lpThreadAttributes,
+        bool bInheritHandles,
+        uint dwCreationFlags,
+        IntPtr lpEnvironment,
+        string? lpCurrentDirectory,
+        ref StartupInfo lpStartupInfo,
+        out ProcessInformation lpProcessInformation);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr hObject);
 
     private static int RunSkill(string[] args, TextWriter stdout, TextWriter stderr)
     {
