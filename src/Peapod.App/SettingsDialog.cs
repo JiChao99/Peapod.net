@@ -195,24 +195,32 @@ public sealed partial class SettingsDialog : Component
                             Style = "flex:1;min-height:0;display:flex;flex-direction:column;padding:0 18px;",
                             Children =
                             [
-                                new Tabs
+                                new ScrollArea
                                 {
-                                    Value = _tab.Value,
-                                    ValueChanged = v => _tab.Value = v,
+                                    Orientation = ScrollOrientation.Vertical,
+                                    Rest = new AttributeDictionary { ["style"] = "flex:1;min-height:0;width:100%;display:flex;flex-direction:column;" },
                                     Children =
                                     [
-                                        new TabsList
+                                        new Tabs
                                         {
+                                            Value = _tab.Value,
+                                            ValueChanged = v => _tab.Value = v,
                                             Children =
                                             [
-                                                new TabsTrigger { Value = "appearance", Children = [new Text(Tr("settings.appearance"))] },
-                                                new TabsTrigger { Value = "defaults", Children = [new Text(Tr("settings.defaults"))] },
-                                                new TabsTrigger { Value = "mcp", Children = [new Text(Tr("settings.mcp"))] },
+                                                new TabsList
+                                                {
+                                                    Children =
+                                                    [
+                                                        new TabsTrigger { Value = "appearance", Children = [new Text(Tr("settings.appearance"))] },
+                                                        new TabsTrigger { Value = "defaults", Children = [new Text(Tr("settings.defaults"))] },
+                                                        new TabsTrigger { Value = "mcp", Children = [new Text(Tr("settings.mcp"))] },
+                                                    ],
+                                                },
+                                                new TabsContent { Value = "appearance", Children = [appearance] },
+                                                new TabsContent { Value = "defaults", Children = [defaults] },
+                                                new TabsContent { Value = "mcp", Children = [mcp] },
                                             ],
                                         },
-                                        new TabsContent { Value = "appearance", Children = [appearance] },
-                                        new TabsContent { Value = "defaults", Children = [defaults] },
-                                        new TabsContent { Value = "mcp", Children = [mcp] },
                                     ],
                                 },
                             ],

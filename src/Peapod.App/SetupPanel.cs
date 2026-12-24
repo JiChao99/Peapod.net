@@ -506,6 +506,13 @@ public sealed partial class SetupPanel : Component
                 Style = "font-size:12px;color:var(--arc-danger);",
             });
         }
+        if (State.Notice.Length > 0)
+        {
+            footerChildren.Add(new Text(State.Notice)
+            {
+                Style = "font-size:11px;line-height:1.45;color:var(--arc-text-muted);white-space:normal;word-break:break-word;",
+            });
+        }
 
         return new Div
         {

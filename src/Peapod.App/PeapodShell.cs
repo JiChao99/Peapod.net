@@ -490,7 +490,12 @@ public sealed partial class PeapodShell : Component
         _lang.Value = I18n.Normalize(v.Lang) is { Length: > 0 } normalizedLang ? normalizedLang : I18n.DefaultLang;
         _themeMode.Value = v.Theme is "system" or "light" or "dark" ? v.Theme : "system";
         _scalePct = v.Scale is "100" or "125" or "150" ? v.Scale : "100";
-        _defaultViewMode = v.ViewMode is "mobile" or "free" ? v.ViewMode : "desktop";
+        var previousViewMode = _defaultViewMode;
+        var nextViewMode = v.ViewMode is "mobile" or "free" ? v.ViewMode : "desktop";
+        var modeChanged = previousViewMode != nextViewMode;
+        var oldDefaultW = previousViewMode == "mobile" ? 390 : 1280;
+        var oldDefaultH = previousViewMode == "mobile" ? 844 : 800;
+        _defaultViewMode = nextViewMode;
         _defaultShareStorage = v.ShareStorage;
         _defaultRecord = v.Record;
         _defaultPrimaryOnly = v.PrimaryOnly;
@@ -505,10 +510,17 @@ public sealed partial class PeapodShell : Component
         engine.LastViewMode = _defaultViewMode;
         engine.ResW = _defaultViewMode == "mobile" ? 390 : 1280;
         engine.ResH = _defaultViewMode == "mobile" ? 844 : 800;
-        foreach (var cfg in engine.Configs)
+        if (modeChanged)
         {
-            cfg.ResW = engine.ResW;
-            cfg.ResH = engine.ResH;
+            // 仅在默认视图模式真正改变时更新仍沿用旧默认分辨率的页面，保留自定义分辨率。
+            foreach (var cfg in engine.Configs)
+            {
+                if (cfg.ResW == oldDefaultW && cfg.ResH == oldDefaultH)
+                {
+                    cfg.ResW = engine.ResW;
+                    cfg.ResH = engine.ResH;
+                }
+            }
         }
         engine.ShareStorage = _defaultShareStorage;
         engine.Record = _defaultRecord;

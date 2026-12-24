@@ -36,11 +36,23 @@ public sealed class AppServices : IDisposable
     private async Task<IPageHost> CreatePageAsync(PageCreateRequest req)
     {
         var host = new WebViewPageHost(req,
-            onNavCompleted: (id, url, ok, err, status, platformError) => Engine.HandleNavigationCompleted(id, url, ok, err, status, platformError),
+            onNavCompleted: (id, url, ok, err, status, platformError) =>
+            {
+                if (ok)
+                {
+                    UpdateOrigin(id, url);
+                }
+                Engine.HandleNavigationCompleted(id, url, ok, err, status, platformError);
+            },
             onDomReady: id => Engine.HandleDomReady(id),
             onMessage: (id, origin, message) => OnGuestMessage(id, origin, message),
-            onNavStarted: (id, url, isRedirect) => Engine.HandleNavigationStarted(id, url, isRedirect),
-            onDialog: (id, kind, role, text, selector, value, origin) => OnGuestDialog(id, origin, kind, role, text, selector, value))
+            onNavStarted: (id, url, isRedirect) =>
+            {
+                UpdateOrigin(id, url);
+                Engine.HandleNavigationStarted(id, url, isRedirect);
+            },
+            onDialog: (id, kind, role, text, selector, value, origin) => OnGuestDialog(id, origin, kind, role, text, selector, value),
+            lang: Engine.CurrentLang)
         {
             InitialUri = Uri.TryCreate(req.Page.Url, UriKind.Absolute, out var initial) ? initial : null,
         };
@@ -52,6 +64,24 @@ public sealed class AppServices : IDisposable
         return host;
     }
 
+    private void UpdateOrigin(string pageId, string url)
+    {
+        if (string.IsNullOrEmpty(url) || !Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != "http" && uri.Scheme != "https"))
+        {
+            return;
+        }
+        var origin = Urls.OriginOf(url);
+        if (origin.Length == 0)
+        {
+            return;
+        }
+        lock (_origins)
+        {
+            _origins[pageId] = origin;
+        }
+    }
+
     /// <summary>访客页面通过 window.awaui.postMessage 上报的捕获操作。</summary>
     private void OnGuestMessage(string pageId, string origin, string message)
     {
@@ -60,13 +90,18 @@ public sealed class AppServices : IDisposable
         {
             expected = _origins.GetValueOrDefault(pageId) ?? string.Empty;
         }
+        if (expected.Length == 0)
+        {
+            return;
+        }
         CapturePayload? payload;
         try
         {
             payload = System.Text.Json.JsonSerializer.Deserialize<CapturePayload>(message, Json.Options);
         }
-        catch (System.Text.Json.JsonException)
+        catch (Exception)
         {
+            // 页面内容不可信：畸形或异常消息一律忽略，不能影响宿主。
             return;
         }
         if (payload is null)
@@ -100,6 +135,10 @@ public sealed class AppServices : IDisposable
         lock (_origins)
         {
             expected = _origins.GetValueOrDefault(pageId) ?? string.Empty;
+        }
+        if (expected.Length == 0)
+        {
+            return;
         }
         Engine.HandleDialog(pageId, origin, expected, kind, role, text, selector, value);
     }
