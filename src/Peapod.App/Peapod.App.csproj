@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!--
-    Peapod AwAUI 桌面宿主：直接使用标准 NuGet 包（AwAUI 0.2.26 + AwAUI.Arc 0.1.17）。
+    Peapod AwAUI 桌面宿主：直接使用标准 NuGet 包（AwAUI 0.3.16 + AwAUI.Arc 0.3.7）。
     平台启动注册由 AwAUI.Desktop.* 的 buildTransitive 资产自动注入。
   -->
   <PropertyGroup>
@@ -9,15 +9,12 @@
     <AssemblyName>Peapod</AssemblyName>
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <AwAUIVersion>0.2.26</AwAUIVersion>
-    <ArcVersion>0.1.17</ArcVersion>
+    <AwAUIVersion>0.3.16</AwAUIVersion>
+    <ArcVersion>0.3.7</ArcVersion>
     <AwAUIDesktopRuntime Condition="'$(RuntimeIdentifier)' != ''">$(RuntimeIdentifier)</AwAUIDesktopRuntime>
     <AwAUIDesktopRuntime Condition="'$(AwAUIDesktopRuntime)' == '' and $([MSBuild]::IsOSPlatform('Windows'))">win</AwAUIDesktopRuntime>
     <AwAUIDesktopRuntime Condition="'$(AwAUIDesktopRuntime)' == '' and $([MSBuild]::IsOSPlatform('OSX'))">osx</AwAUIDesktopRuntime>
     <AwAUIDesktopRuntime Condition="'$(AwAUIDesktopRuntime)' == '' and $([MSBuild]::IsOSPlatform('Linux'))">linux</AwAUIDesktopRuntime>
-    <DefineConstants Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('win'))">$(DefineConstants);PEAPOD_WIN32</DefineConstants>
-    <DefineConstants Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('osx'))">$(DefineConstants);PEAPOD_MACOS</DefineConstants>
-    <DefineConstants Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('linux'))">$(DefineConstants);PEAPOD_LINUX</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -31,13 +28,8 @@
                       Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('osx'))" />
     <PackageReference Include="AwAUI.Desktop.Linux" Version="$(AwAUIVersion)"
                       Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('linux'))" />
-    <!-- WebView 后端按目标平台引用：NuGet 的 AwAUI.WebView.Desktop 目前绑定了 Linux 后端，这里改为显式注册平台后端。 -->
-    <PackageReference Include="AwAUI.WebView.Win32" Version="$(AwAUIVersion)"
-                      Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('win'))" />
-    <PackageReference Include="AwAUI.WebView.MacOS" Version="$(AwAUIVersion)"
-                      Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('osx'))" />
-    <PackageReference Include="AwAUI.WebView.Linux" Version="$(AwAUIVersion)"
-                      Condition="$([System.String]::Copy('$(AwAUIDesktopRuntime)').StartsWith('linux'))" />
+    <!-- 0.3 起 AwAUI.WebView.Desktop 在运行期按当前 OS 选择后端（Windows WebView2 / macOS WKWebView / Linux WebKitGTK/WPE）。 -->
+    <PackageReference Include="AwAUI.WebView.Desktop" Version="$(AwAUIVersion)" />
     <PackageReference Include="AwAUI.DevTools" Version="$(AwAUIVersion)" />
     <!-- 0.2.22+ 官方分发 C# 组件 Props 胶水与 [State]/[Computed]/[Motion] 源生成器。 -->
     <PackageReference Include="AwAUI.Generators" Version="$(AwAUIVersion)" PrivateAssets="all" />

@@ -5,7 +5,7 @@
 > 目前仍在快速迭代中，**界面、功能范围、配置/数据格式与架构都可能发生较大调整**，
 > 暂不建议用于生产环境或作为稳定版本依赖。稳定版本请关注 Go + MyGo 原版。
 
-> **一个流程，所有页面同步跟随。** 同一窗口里开 2–10 个页面，主页面上点、输、滚、提交，
+> **一个流程，所有页面同步跟随。** 同一窗口里开 1–10 个页面，主页面上点、输、滚、提交，
 > 其它页面按顺序实时重放；每一步都留下可回放脚本与截图证据。
 
 本版本把 UI 换成 [AwAUI](https://github.com/AwAUI/AwAUI)（纯 C# 自绘 UI 引擎）+
@@ -29,7 +29,7 @@
 | 变体 | 桌面 / 移动（同屏多页）/ 自由画布（拖动、缩放、吸附、适应窗口） | ✅ 自由画布已接入；整张画布截图 `canvas.png` |
 | 变体 | 批量添加 URL、复制页面、运行中编辑 URL | ✅ 已接入 |
 | 变体 | 每页分辨率 200–3840 配置 | ⚠️ 表单/录制已保存字段，AwAUI 无视口覆盖 API，尚未驱动实际视口尺寸 |
-| 变体 | User-Agent 预设（iPhone/iPad/Android/Chrome/Edge/Firefox/Safari/自定义） | ⚠️ 单测覆盖；AwAUI 0.2.26 的 Win32 WebView2 尚未应用 UA（0.3 preview #145 才修复，见 AWAUI-FIXES G4） |
+| 变体 | User-Agent 预设（iPhone/iPad/Android/Chrome/Edge/Firefox/Safari/自定义） | ✅ 0.3.16 Win32 WebView2 已应用 UA（本轮烟测 `navigator.userAgent` 为自定义值） |
 | 变体 | 每页 JS 注入（`injectJS` + `window.peapod.emit`） | ✅ 文档开始执行，事件进入 `peapod_diagnostics.injectedEvents` |
 | 存储 | 共享存储 / 每页独立临时 profile（停任务删目录） | ✅ 实测（Win32 environment 复用） |
 | 存储 | 配置方案与最近任务 | ✅ `Pictures/Peapod/profiles`、`recent-tasks.json` |
@@ -49,11 +49,11 @@
 | 日常 | 界面缩放 100/125/150 | ✅ 已接入 AwAUI `UIHost.ContentScale`（待人工点选确认） |
 | 日常 | 设置对话框（外观 / 任务默认值 / MCP 警告策略） | ✅ Arc Tabs 组件 |
 | 日常 | 单实例 | ✅ `AwAppBuilder.UseSingleInstance`（副实例不启动 MCP） |
-| 渲染 | `--software` 软件渲染 | ⚠️ 可启动，但完整界面帧渲染仍有框架异常（F11）；默认走 GPU |
+| 渲染 | `--software` 软件渲染 | ✅ 0.3.16 已修复旧 F11；Windows 启动与完整界面渲染烟测通过（默认走 GPU） |
 
-> 平台状态：**Windows** 核心链路已实测（2026-12-21 升级 AwAUI 0.2.26 后复测启动、MCP 与原生快照）；**Linux** 仅有旧构建记录，当前版本未复测；
-> **macOS** 尚未真机运行，已接入 AwAUI 原生快照（无屏幕抓取兜底）。
-> 详见 [docs/VERIFY-WINDOWS.md](docs/VERIFY-WINDOWS.md)、[docs/UPDATE-0.2.26.md](docs/UPDATE-0.2.26.md) 与 [docs/UPDATE-0.2.18.md](docs/UPDATE-0.2.18.md)。
+> 平台状态：**Windows** 核心链路已实测（2026-12-25 升级 AwAUI 0.3.16 / Arc 0.3.7 后复测启动、GPU/软件渲染、MCP、UA、原生快照与验证）；
+> **Linux** 仅有旧构建记录，当前版本未复测；**macOS** 尚未真机运行，已接入 AwAUI 原生快照（无屏幕抓取兜底）。
+> 详见 [docs/UPDATE-0.3.16.md](docs/UPDATE-0.3.16.md)、[docs/VERIFY-WINDOWS.md](docs/VERIFY-WINDOWS.md) 与 [docs/UPDATE-0.2.26.md](docs/UPDATE-0.2.26.md)。
 
 ---
 
@@ -63,7 +63,8 @@
 | --- | --- |
 | [docs/SUMMARY.md](docs/SUMMARY.md) | 当前状态、代码结构、已知限制与后续路线 |
 | [docs/VERIFY-WINDOWS.md](docs/VERIFY-WINDOWS.md) | Windows 真机验证记录与截图索引 |
-| [docs/AWAUI-FIXES.md](docs/AWAUI-FIXES.md) | AwAUI 框架侧剩余缺陷、0.2.26 不支持的能力与 0.3 预览记录 |
+| [docs/AWAUI-FIXES.md](docs/AWAUI-FIXES.md) | AwAUI 框架侧剩余缺陷与能力缺口（0.3.16 基线） |
+| [docs/UPDATE-0.3.16.md](docs/UPDATE-0.3.16.md) | AwAUI 0.3.16 / Arc 0.3.7 升级、迁移、验证与升级后分析 |
 | [docs/UPDATE-0.2.26.md](docs/UPDATE-0.2.26.md) | AwAUI 0.2.19–0.2.26 更新摘要、Peapod 接入项与验证记录 |
 | [docs/GO-ALIGNMENT.md](docs/GO-ALIGNMENT.md) | 对齐 Go 版的功能清单、验证与剩余差距（含 v0.20.1 同步） |
 | [docs/SKILL.md](docs/SKILL.md) | 内置 agent skill（`Peapod skill` 直接输出，`--install` 安装） |
@@ -87,7 +88,7 @@ Peapod.net/
 │   ├── Scripts.cs            #   页面捕获预载 / 锚点解析 / 回放 / 诊断脚本
 │   └── I18n.cs               #   zh / zh-Hant / ja / en 文案目录
 ├── src/Peapod.App/           # AwAUI 桌面宿主
-│   ├── Program.cs            #   AwAppBuilder 组合根（AppId + 单实例 + 平台/GPU/文本）
+│   ├── Program.cs            #   AwAppBuilder 组合根（AppId + 单实例 + UseWebView + UseDevToolsPanel）
 │   ├── PeapodShell/TopBar/SetupPanel/Stage/RecordingsBrowser.cs   # 界面
 │   ├── WebViewPageHost.cs    #   IPageHost → WebViewController（线程亲和、加固、预载、原生快照）
 │   ├── PlatformCapture.cs    #   原生快照失败时的屏幕抓取兜底：X11 XGetImage / Windows BitBlt
@@ -108,7 +109,7 @@ Peapod.net/
 前置：**.NET SDK 11**（项目目标框架为 `net11.0`）。
 
 ```sh
-# 依赖通过 NuGet 引用（AwAUI 0.2.26 / AwAUI.Arc 0.1.17 / AwAUI.Generators 0.2.26）
+# 依赖通过 NuGet 引用（AwAUI 0.3.16 / AwAUI.Arc 0.3.7 / AwAUI.Generators 0.3.16）
 dotnet build src/Peapod.App
 dotnet test  tests/Peapod.Core.Tests
 ```
@@ -124,7 +125,7 @@ scripts/setup-webview-linux.sh
 scripts/run-dev.sh
 ```
 
-无图形会话可配合 Xvfb（软件渲染当前仍有框架异常，建议 GPU/真实桌面环境）：
+无图形会话可配合 Xvfb（也可以使用框架统一的 `--software` 软件渲染兜底）：
 
 ```sh
 Xvfb :99 -screen 0 1600x1000x24 &
@@ -167,13 +168,11 @@ DISPLAY=:99 scripts/run-dev.sh
 ## 已知差异与限制
 
 - 项目处于 **Preview**，功能与接口可能大改。
-- 软件渲染路径（`--software`）在完整界面上仍有框架渲染异常。
-- 每页分辨率已保存在配置与录制里，但 AwAUI 0.2.26 没有 WebView 视口/设备指标覆盖 API，尚未驱动实际页面视口（G5）。
-- Windows 上 AwAUI 0.2.26 的 Win32 WebView2 尚未应用 `UserAgent`（0.3.0-preview.2 #145 才修复，G4）。
-- AwAUI WebView 0.2.26 不支持逐页网络模拟（离线/延迟/带宽），也没有应用内签名更新器 API。
+- 每页分辨率已保存在配置与录制里，但 AwAUI 0.3.16 仍没有 WebView 视口/设备指标覆盖 API，尚未驱动实际页面视口（G5）。
+- AwAUI WebView 0.3.16 仍不支持逐页网络模拟（离线/延迟/带宽），也没有应用内签名更新器 API。
 - 界面已补齐简体中文 / 繁體中文 / 日本語 / English；自由画布为基础版（拖动/缩放/吸附/适应窗口），暂未实现多选、层级快捷键与画布缩放比例控制。
-- WebKitGTK 6 原生快照回读修复只在 0.2.27 / 0.3 preview（#110）；`v0.2.27` tag 未发布到 NuGet。
 - Linux 当前版本未复测；macOS 尚未运行。
+- Windows GPU 渲染的 ClearType 修复仍在 AwAUI 未发布的后续版本中（0.3.16 暂未包含）。
 
 ## License
 

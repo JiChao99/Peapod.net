@@ -1,7 +1,7 @@
 <Project>
   <!--
     Peapod (AwAUI 版) 仓库级 MSBuild 属性。
-    框架通过 NuGet PackageReference 引用（AwAUI 0.2.26 / AwAUI.Arc 0.1.17），不再使用 vendor 源码。
+    框架通过 NuGet PackageReference 引用（AwAUI 0.3.16 / AwAUI.Arc 0.3.7），不再使用 vendor 源码。
   -->
   <PropertyGroup>
     <PeapodRoot>$(MSBuildThisFileDirectory)</PeapodRoot>

@@ -5,18 +5,9 @@ using Peapod;
 using Peapod.Core;
 using AwAUI;
 using AwAUI.Desktop;
-using AwAUI.DevTools;
-using AwAUI.Diagnostics;
 using AwAUI.Platform;
 using AwAUI.UI;
-using AwAUI.WebView;
-#if PEAPOD_WIN32
-using AwAUI.WebView.Win32;
-#elif PEAPOD_MACOS
-using AwAUI.WebView.MacOS;
-#elif PEAPOD_LINUX
-using AwAUI.WebView.Linux;
-#endif
+using AwAUI.WebView.Desktop;
 
 namespace Peapod
 {
@@ -38,52 +29,15 @@ namespace Peapod
             {
                 return RunCli(args);
             }
-            bool preferGpu = Array.IndexOf(args, "--software") < 0;
-            bool openDevTools = Array.IndexOf(args, "--devtools") >= 0;
-
+            // 0.3 组合根：平台 / GPU 渲染（不可用自动回退软件） / 系统字体文本引擎均为默认；
+            // --software、--devtools 由框架统一从启动参数识别。
             var builder = AwAppBuilder.Create()
                 .UseAppId("Peapod")
                 .UseSingleInstance("Peapod")
-                .UsePlatformDetect()
-                .UseGpuRenderer(preferGpu)
-                .UseDefaultTextEngine();
+                .UseWebView()
+                .UseDevToolsPanel();
 
-#if PEAPOD_LINUX
-            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("WAYLAND_DISPLAY"))
-                && AwAUI.Linux.Gtk.GtkPlatform.IsAvailable)
-            {
-                builder.UsePlatform(new AwAUI.Linux.Gtk.GtkPlatform());
-            }
-            WebViewRegistry.RegisterDefault(new LinuxWebViewBackend());
-#elif PEAPOD_WIN32
-            WebViewRegistry.RegisterDefault(new Win32WebViewBackend());
-#elif PEAPOD_MACOS
-            WebViewRegistry.RegisterDefault(new MacWebViewBackend());
-#endif
-
-            // 按官方组合根约定：桌面 head 负责挂内嵌 DevTools（F12 开关；--devtools 启动即打开）。
-            // https://awaui.com/docs/getting-started（示例约定）+ rules.txt 规则 12
-            if (DiagnosticsFeature.IsEnabled)
-            {
-                builder.ConfigureHost((host, ctx) =>
-                {
-                    var panel = DevToolsPanel.Attach(host, ctx.Platform, ctx.Renderer, ctx.TextEngine);
-                    if (openDevTools)
-                    {
-                        panel.Open();
-                    }
-                });
-            }
-
-            var application = new PeapodApplication { OpenDevTools = openDevTools };
-            try
-            {
-                return builder.RunApplication(application, args);
-            }
-            finally
-            {
-                application.Dispose();
-            }
+            return builder.Run<PeapodApplication>(args);
         }
 
         private static int RunCli(string[] args)
@@ -149,8 +103,6 @@ namespace Peapod
     public sealed class PeapodApplication : Application, IDisposable
     {
         private AppServices? _services;
-
-        public bool OpenDevTools { get; set; }
 
         public override void Initialize()
         {
