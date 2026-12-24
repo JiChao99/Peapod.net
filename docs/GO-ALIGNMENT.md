@@ -43,12 +43,24 @@
 - `dotnet test tests/Peapod.Core.Tests`：183/183 通过。
 - Windows MCP 烟雾：`viewMode:"free"` + `syncDelayMs:0` + `diagnostics:true` 启动双页 → `peapod_status` 两页 `ready` → `peapod_verify` PASS → `peapod_status` 含 `warnings` → `peapod_stop`，stderr 无输出。
 
+## 第 3 轮：同步 Go v0.20.1（2026-12-24）
+
+1. **CLI 与内置 agent skill**：`Peapod mcp`、`Peapod skill` / `skill --install`、`--version/help`；`docs/SKILL.md` 作为嵌入资源随可执行文件发布。
+2. **惰性 stdio MCP 桥接**：本地回答 `initialize` / `tools/list` / `ping`，只在第一次 `tools/call` 时读取 `mcp.json`、按需启动 Peapod（单实例启动锁）并转发到本机 HTTP 端点；发现文件只接受回环 URL 并原子写入。
+3. **单页工作流（1–10 页）**：面板/方案/最近任务/MCP 均允许 1 页，移除页面保留下限由 2 降到 1；单页提示与文案同步。
+4. **模板查询参数变体与 URL 迁移**：`https://{host}/?lang={lang}` 等查询模板可用于初始 URL 与导航跟随；已有完整 URL 在输入模板时自动迁移为变量 + 路径，模板模式下在路径框填写完整网址会给出本地化错误。
+5. **回放完成语义**：结束前等待所有合格页面的在途/排队操作执行完（含队列在途计数），统计被回放暂停的失败页并在状态与通知中提示；`peapod_status.replay` 增加 `failed`。
+6. **设置面板折叠与移动端提示**：专业模式页面行可单独/全部折叠并显示摘要；移动模式显示“主页面操作同步、跟随页不驱动同步”的提示。
+7. **四语言界面**：补齐繁體中文与日本語目录（与 Go 版对齐），支持 `zh-TW`/`zh-Hant`/`zh-Hans`/`ja-JP` 等语言别名归一。
+8. **MCP 服务端硬化（同步前置）**：鉴权先于方法路由、GET 探活返回 400（兼容桥接探活），请求体上限 1 MiB，严格校对本机跨源 Origin，JSON-RPC id 完整保留且错误参数返回 -32602。
+
+验证：`dotnet build src/Peapod.App` 0 warning / 0 error；`dotnet test tests/Peapod.Core.Tests` 203/203 通过；CLI 烟雾验证 `--version`、`help`、`skill`、`mcp` 本地 `initialize`/`tools/list` 输出。
+
 ## 仍待处理 / AwAUI 暂不支持
 
 - **Win32 WebView2 UserAgent**：AwAUI 0.2.26 仍未在 Windows 应用 `WebViewCreationOptions.UserAgent`（0.3.0-preview.2 #145 才修复，见 `AWAUI-FIXES.md` G4）。
 - **每页分辨率驱动实际视口**：AwAUI WebView 没有设备指标覆盖 API（G5），配置分辨率仍只保存/录制。
 - **逐页网络模拟**（离线/延迟/带宽）：AwAUI WebView 0.2.26 没有对应 API，Go 版 Windows WebView2 的该能力暂无法对齐。
-- **多语言扩展**：当前界面仅 zh / en；Go 版还支持 zh-TW / ja，待补齐完整翻译。
 - **应用内签名更新检查**：Go 版依赖 MyGo updater；AwAUI 0.2.26 没有对应签名更新器 API，暂未实现。
 - **自由画布细节**：当前支持拖动/缩放/吸附/适应窗口，尚未实现多选、层级快捷键、画布缩放比例控制与更细的对齐吸附。
 - **既有框架限制**：`--software` 渲染（F11）、Linux teardown（F9）、WebKitGTK 6 快照（G6）、`AwAUI.WebView.Desktop` 仅 Linux 后端（G3）等仍见 `AWAUI-FIXES.md`。

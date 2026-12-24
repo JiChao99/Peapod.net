@@ -18,12 +18,14 @@
 
 | 分类 | 功能 | 状态 |
 | --- | --- | --- |
-| 同步 | 主页面操作（click/input/change/select/scroll/submit）广播到同步页 | ✅ 核心路径实测（input/scroll 按帧合并） |
+| 同步 | 1–10 个页面（单页检查或多页变体对照），主页面操作广播到同步页 | ✅ 核心路径实测（input/scroll 按帧合并） |
+| 同步 | 回放完成前等待各页队列执行完，统计失败页并提示 | ✅ 与 Go v0.19.5 对齐 |
+| 同步 | 模板模式支持路径/查询参数变体，完整 URL 自动迁移为变量 + 路径 | ✅ 与 Go v0.19.5/v0.19.6 对齐 |
 | 同步 | 同步节奏（即时 / 100 / 250 / 500 ms） | ✅ `OperationQueue` 合并 + 节流，MCP `syncDelayMs` |
 | 同步 | 每页独立同步开关、失败暂停并显示错误码 | ✅ |
 | 同步 | 仅允许操作主页面 | ✅ 跟随页注入输入拦截层，回放/自动化不受影响 |
 | 同步 | 导航跟随（同站 URL 映射到各页变体基址，含模板路径前缀） | ✅ 实测 |
-| 变体 | URL 模板 `{placeholder}` + 每页变量/路径 | ✅ 单测覆盖 |
+| 变体 | URL 模板 `{placeholder}` + 每页变量/路径（含查询参数变体与导航跟随） | ✅ 单测覆盖 |
 | 变体 | 桌面 / 移动（同屏多页）/ 自由画布（拖动、缩放、吸附、适应窗口） | ✅ 自由画布已接入；整张画布截图 `canvas.png` |
 | 变体 | 批量添加 URL、复制页面、运行中编辑 URL | ✅ 已接入 |
 | 变体 | 每页分辨率 200–3840 配置 | ⚠️ 表单/录制已保存字段，AwAUI 无视口覆盖 API，尚未驱动实际视口尺寸 |
@@ -39,9 +41,11 @@
 | 证据 | 流程步骤时间线 / 证据面板 | ✅ 已接入 |
 | 证据 | 录制记录浏览器 / HTML 报告导出 / 脚本回放 | ⚠️ 代码与单测已有，端到端覆盖仍有限 |
 | 自动化 | MCP 服务端（11 个 `peapod_*` 工具、Bearer token、本机发现文件、活动日志） | ✅ 实测 |
+| 自动化 | CLI：`Peapod mcp` stdio 桥接（工具发现本地应答、首次工具调用才启动 Peapod）、`Peapod skill [--install]`、`--version/help` | ✅ 已对齐 Go v0.20.1 |
 | 自动化 | `peapod_diagnostics` 验收诊断（title/text/console/network/navError/httpStatus/injectedEvents） | ✅ 实测 |
 | 自动化 | MCP 本机/私网导航警告与免警告名单 | ✅ 已接入 `peapod_start`/`peapod_navigate`/`peapod_status` |
-| 日常 | 中/英双语、system/light/dark 主题 | ✅ 实测；语言/主题/缩放/任务默认值/MCP 策略经 AwAUI `PreferencesStore` 持久化 |
+| 日常 | 简体中文 / 繁體中文 / 日本語 / English、system/light/dark 主题 | ✅ 四语言已对齐；语言/主题/缩放/任务默认值/MCP 策略经 AwAUI `PreferencesStore` 持久化 |
+| 日常 | 专业模式页面行可单独/全部折叠，移动端主页面提示 | ✅ 与 Go v0.19.6 对齐 |
 | 日常 | 界面缩放 100/125/150 | ✅ 已接入 AwAUI `UIHost.ContentScale`（待人工点选确认） |
 | 日常 | 设置对话框（外观 / 任务默认值 / MCP 警告策略） | ✅ Arc Tabs 组件 |
 | 日常 | 单实例 | ✅ `AwAppBuilder.UseSingleInstance`（副实例不启动 MCP） |
@@ -61,7 +65,8 @@
 | [docs/VERIFY-WINDOWS.md](docs/VERIFY-WINDOWS.md) | Windows 真机验证记录与截图索引 |
 | [docs/AWAUI-FIXES.md](docs/AWAUI-FIXES.md) | AwAUI 框架侧剩余缺陷、0.2.26 不支持的能力与 0.3 预览记录 |
 | [docs/UPDATE-0.2.26.md](docs/UPDATE-0.2.26.md) | AwAUI 0.2.19–0.2.26 更新摘要、Peapod 接入项与验证记录 |
-| [docs/GO-ALIGNMENT.md](docs/GO-ALIGNMENT.md) | 对齐 Go 版的 21 项功能清单、验证与剩余差距 |
+| [docs/GO-ALIGNMENT.md](docs/GO-ALIGNMENT.md) | 对齐 Go 版的功能清单、验证与剩余差距（含 v0.20.1 同步） |
+| [docs/SKILL.md](docs/SKILL.md) | 内置 agent skill（`Peapod skill` 直接输出，`--install` 安装） |
 | [docs/UPDATE-0.2.18.md](docs/UPDATE-0.2.18.md) | AwAUI 0.2.18 NuGet 迁移、手写组件胶水与 UI 刷新记录 |
 | [docs/PACKAGING-WINDOWS.md](docs/PACKAGING-WINDOWS.md) | Windows 裁剪/单文件发布体积实测与 AOT 说明 |
 | [docs/BLOCKERS.md](docs/BLOCKERS.md) | 平台环境、线程模型与已知踩坑记录 |
@@ -72,19 +77,21 @@
 
 ```
 Peapod.net/
-├── src/Peapod.Core/          # 与 UI 无关的核心：引擎、同步、导航跟随、录制回放、i18n、MCP
+├── src/Peapod.Core/          # 与 UI 无关的核心：引擎、同步、导航跟随、录制回放、i18n、MCP、CLI
 │   ├── PeapodEngine*.cs      #   任务状态机 + 同步队列 + 导航跟随 + 证据
 │   ├── McpServer.cs          #   本机 Streamable-HTTP MCP 端点（JSON-RPC 子集）
-│   ├── McpTools.cs           #   10 个 peapod_* 工具与 schema
+│   ├── McpTools.cs           #   11 个 peapod_* 工具与 schema
+│   ├── McpShim.cs            #   stdio MCP 桥接（惰性启动 Peapod）
+│   ├── Cli.cs                #   mcp / skill / version / help 命令行入口
 │   ├── Scripts.cs            #   页面捕获预载 / 锚点解析 / 回放 / 诊断脚本
-│   └── I18n.cs               #   zh/en 文案目录
+│   └── I18n.cs               #   zh / zh-Hant / ja / en 文案目录
 ├── src/Peapod.App/           # AwAUI 桌面宿主
 │   ├── Program.cs            #   AwAppBuilder 组合根（AppId + 单实例 + 平台/GPU/文本）
 │   ├── PeapodShell/TopBar/SetupPanel/Stage/RecordingsBrowser.cs   # 界面
 │   ├── WebViewPageHost.cs    #   IPageHost → WebViewController（线程亲和、加固、预载、原生快照）
 │   ├── PlatformCapture.cs    #   原生快照失败时的屏幕抓取兜底：X11 XGetImage / Windows BitBlt
 │   └── AppServices.cs        #   引擎 ↔ 平台接线、MCP 生命周期
-├── tests/Peapod.Core.Tests/  # Core 单元测试（147 项）
+├── tests/Peapod.Core.Tests/  # Core 单元测试
 ├── scripts/                  # setup-webview-linux.sh、run-dev.sh
 └── docs/                     # 设计、验证与框架问题记录
 ```
@@ -123,11 +130,23 @@ DISPLAY=:99 scripts/run-dev.sh
 
 ### 让 AI agent 驱动它（MCP）
 
+推荐把 Peapod 可执行文件配置为 stdio MCP 服务：命令 = Peapod 可执行文件完整路径，参数 = `["mcp"]`。
+桥接在本地回答 `initialize` / `tools/list`，只有第一次真正调用工具时才读取发现文件并按需启动 Peapod，
+因此新开 agent 会话不会直接弹出窗口，也不需要在 agent 配置里写随机端口或 token。
+
+安装内置使用说明（SKILL.md，写入 `~/.claude/skills/peapod` 与 `~/.agents/skills/peapod`）：
+
+```sh
+"<Peapod 可执行文件>" skill --install
+"<Peapod 可执行文件>" skill           # 直接打印
+"<Peapod 可执行文件>" --version
+```
+
 启动后在 `<用户配置目录>/Peapod/mcp.json` 写入 `{"url","token"}`（仅本用户可读），
 端点只监听 `127.0.0.1`，每次运行生成新 token，拒绝跨源请求。
 
 工具：`peapod_status` `peapod_start` `peapod_stop` `peapod_navigate` `peapod_reload`
-`peapod_set_sync` `peapod_send_operation` `peapod_replay` `peapod_screenshot` `peapod_diagnostics`。
+`peapod_set_sync` `peapod_send_operation` `peapod_replay` `peapod_screenshot` `peapod_verify` `peapod_diagnostics`。
 设置 `PEAPOD_MCP_DISABLE=1` 可关闭。
 
 ---
@@ -149,7 +168,7 @@ DISPLAY=:99 scripts/run-dev.sh
 - 每页分辨率已保存在配置与录制里，但 AwAUI 0.2.26 没有 WebView 视口/设备指标覆盖 API，尚未驱动实际页面视口（G5）。
 - Windows 上 AwAUI 0.2.26 的 Win32 WebView2 尚未应用 `UserAgent`（0.3.0-preview.2 #145 才修复，G4）。
 - AwAUI WebView 0.2.26 不支持逐页网络模拟（离线/延迟/带宽），也没有应用内签名更新器 API。
-- 界面仅提供简体中文 / English，暂未补齐繁體中文 / 日本語；自由画布为基础版（拖动/缩放/吸附/适应窗口）。
+- 界面已补齐简体中文 / 繁體中文 / 日本語 / English；自由画布为基础版（拖动/缩放/吸附/适应窗口），暂未实现多选、层级快捷键与画布缩放比例控制。
 - WebKitGTK 6 原生快照回读修复只在 0.2.27 / 0.3 preview（#110）；`v0.2.27` tag 未发布到 NuGet。
 - Linux 当前版本未复测；macOS 尚未运行。
 
