@@ -185,10 +185,17 @@ public sealed class Recorder
 
     public Task RunAsync() => Task.Run(async () =>
     {
-        var steps = RunCoreAsync();
-        var dialogs = RunDialogsAsync();
-        await Task.WhenAll(steps, dialogs).ConfigureAwait(false);
-        Finish();
+        try
+        {
+            var steps = RunCoreAsync();
+            var dialogs = RunDialogsAsync();
+            await Task.WhenAll(steps, dialogs).ConfigureAwait(false);
+            Finish();
+        }
+        finally
+        {
+            _quit.Dispose();
+        }
     });
 
     private async Task RunCoreAsync()
@@ -203,13 +210,26 @@ public sealed class Recorder
                 }
                 if (!await CaptureBurstAsync(step).ConfigureAwait(false))
                 {
+                    await DrainRemainingAsync().ConfigureAwait(false);
                     return;
                 }
             }
         }
         catch (OperationCanceledException)
         {
-            // 停止任务：直接收尾。
+            // 停止任务：把已派发但尚未写盘的步骤补写进 script.jsonl，避免无提示丢失操作。
+            await DrainRemainingAsync().ConfigureAwait(false);
+        }
+    }
+
+    private async Task DrainRemainingAsync()
+    {
+        while (_steps.Reader.TryRead(out var queued))
+        {
+            if (!await WriteLineAsync(queued).ConfigureAwait(false))
+            {
+                return;
+            }
         }
     }
 

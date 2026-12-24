@@ -33,11 +33,15 @@ public sealed partial class RecordingsBrowser : Component
 
     public PeapodEngine Engine { get; set; } = new();
     public string Lang { get; set; } = "zh";
+    public bool Recording { get; set; }
+    public string? RecordDir { get; set; }
     public Action? OnClose { get; set; }
 
     private readonly State<int> _refresh = new(0);
     private readonly State<string?> _selected = new((string?)null);
     private List<RecordingSession>? _sessions;
+    private bool _lastRecording;
+    private string? _lastRecordDir;
 
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
 
@@ -50,60 +54,51 @@ public sealed partial class RecordingsBrowser : Component
             return [];
         }
         var sessions = new List<RecordingSession>();
-        foreach (var dir in Directory.GetDirectories(SessionsRoot).OrderByDescending(d => d, StringComparer.Ordinal))
+        List<string> dirs;
+        try
         {
-            JsonNode? session = null;
-            JsonNode? summary = null;
-            try
-            {
-                var sp = Path.Combine(dir, "session.json");
-                if (File.Exists(sp))
-                {
-                    session = JsonNode.Parse(File.ReadAllText(sp));
-                }
-                var up = Path.Combine(dir, "summary.json");
-                if (File.Exists(up))
-                {
-                    summary = JsonNode.Parse(File.ReadAllText(up));
-                }
-            }
-            catch (IOException)
-            {
-            }
-            catch (JsonException)
-            {
-            }
+            dirs = Directory.GetDirectories(SessionsRoot)
+                .OrderByDescending(d => d, StringComparer.Ordinal)
+                .Take(80)
+                .ToList();
+        }
+        catch (IOException)
+        {
+            return sessions;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return sessions;
+        }
+        foreach (var dir in dirs)
+        {
+            var session = ReadJsonNode(Path.Combine(dir, "session.json"));
+            var summary = ReadJsonNode(Path.Combine(dir, "summary.json"));
             var stepsDir = Path.Combine(dir, "steps");
-            var steps = Directory.Exists(stepsDir)
-                ? Directory.GetDirectories(stepsDir).OrderBy(d => d, StringComparer.Ordinal).ToList()
-                : [];
-            var dialogs = new List<JsonNode>();
+            List<string> steps = [];
             try
             {
-                var dialogPath = Path.Combine(dir, "dialogs.jsonl");
-                if (File.Exists(dialogPath))
+                if (Directory.Exists(stepsDir))
                 {
-                    foreach (var line in File.ReadLines(dialogPath))
+                    steps = Directory.GetDirectories(stepsDir).OrderBy(d => d, StringComparer.Ordinal).ToList();
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            var dialogs = new List<JsonNode>();
+            var dialogPath = Path.Combine(dir, "dialogs.jsonl");
+            foreach (var line in RecordingView.ReadJsonLines(dialogPath))
+            {
+                try
+                {
+                    if (JsonNode.Parse(line) is JsonObject node)
                     {
-                        if (string.IsNullOrWhiteSpace(line))
-                        {
-                            continue;
-                        }
-                        try
-                        {
-                            if (JsonNode.Parse(line) is { } node)
-                            {
-                                dialogs.Add(node);
-                            }
-                        }
-                        catch (JsonException)
-                        {
-                        }
+                        dialogs.Add(node);
                     }
                 }
-            }
-            catch (IOException)
-            {
+                catch (JsonException)
+                {
+                }
             }
             sessions.Add(new RecordingSession
             {
@@ -118,9 +113,33 @@ public sealed partial class RecordingsBrowser : Component
         return sessions;
     }
 
+    private static JsonNode? ReadJsonNode(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length > RecordingView.MaxMetadataBytes)
+            {
+                return null;
+            }
+            return JsonNode.Parse(File.ReadAllText(path));
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+        catch (JsonException) { return null; }
+        catch (NotSupportedException) { return null; }
+    }
+
     protected override Node Build()
     {
         _ = _refresh.Value;
+        if (!string.Equals(_lastRecordDir, RecordDir, StringComparison.Ordinal) ||
+            (_lastRecording && !Recording))
+        {
+            _sessions = null;
+        }
+        _lastRecording = Recording;
+        _lastRecordDir = RecordDir;
         var sessions = _sessions ??= LoadSessions();
         if (_selected.Value is not null && sessions.All(s => s.Dir != _selected.Value))
         {
@@ -207,12 +226,49 @@ public sealed partial class RecordingsBrowser : Component
         };
     }
 
-    private static string SummaryLine(RecordingSession s)
+    private string SummaryLine(RecordingSession s)
     {
-        var ops = s.SummaryJson?["operations"]?.GetValue<int>()
-                  ?? s.StepDirs.Count;
-        var pages = s.SessionJson?["pages"]?.AsArray().Count ?? 0;
-        return $"{ops} · {pages}";
+        var ops = SafeInt(s.SummaryJson, "operations") ?? s.StepDirs.Count;
+        var pages = PagesArray(s.SessionJson)?.Count ?? 0;
+        return Tr("rec.ops", ops) + " · " + Tr("rec.pages", pages);
+    }
+
+    private static JsonArray? PagesArray(JsonNode? sessionJson) =>
+        sessionJson is JsonObject obj && obj["pages"] is JsonArray arr ? arr : null;
+
+    private static List<string> PageNames(RecordingSession s)
+    {
+        var names = new List<string>();
+        if (PagesArray(s.SessionJson) is { } pages)
+        {
+            foreach (var p in pages)
+            {
+                var name = SafeStr(p, "name");
+                if (name.Length > 0)
+                {
+                    names.Add(name);
+                }
+            }
+        }
+        return names;
+    }
+
+    private static string SafeStr(JsonNode? node, string key, string fallback = "")
+    {
+        if (node is JsonObject obj && obj[key] is JsonValue value && value.TryGetValue<string>(out var text))
+        {
+            return text;
+        }
+        return fallback;
+    }
+
+    private static int? SafeInt(JsonNode? node, string key)
+    {
+        if (node is JsonObject obj && obj[key] is JsonValue value && value.TryGetValue<int>(out var number))
+        {
+            return number;
+        }
+        return null;
     }
 
     private Node RowHeader(string title, Action onRefresh) => new Div
@@ -245,13 +301,15 @@ public sealed partial class RecordingsBrowser : Component
             new Text(session.Name) { Style = "font-size:15px;font-weight:600;word-break:break-all;" },
         };
 
-        if (session.SummaryJson?["writeError"] is not null)
+        var writeError = SafeStr(session.SummaryJson, "writeError");
+        if (writeError.Length > 0)
         {
-            children.Add(Tag(Tr("rec.errTag"), Tr("rec.writeErr", session.SummaryJson["writeError"]!.GetValue<string>())));
+            children.Add(Tag(Tr("rec.errTag"), Tr("rec.writeErr", writeError)));
         }
-        if (session.SessionJson?["userAgent"] is { } ua && ua.GetValue<string>().Length > 0)
+        var userAgent = SafeStr(session.SessionJson, "userAgent");
+        if (userAgent.Length > 0)
         {
-            children.Add(new Text("UA: " + ua.GetValue<string>())
+            children.Add(new Text("UA: " + userAgent)
             {
                 Style = "font-size:11px;color:var(--arc-text-muted);word-break:break-all;",
             });
@@ -268,13 +326,13 @@ public sealed partial class RecordingsBrowser : Component
             });
             foreach (var dialog in session.Dialogs)
             {
-                var kind = dialog["kind"]?.GetValue<string>() ?? "dialog";
-                var pageName = dialog["pageName"]?.GetValue<string>() ?? "";
-                var text = dialog["text"]?.GetValue<string>() ?? "";
-                var value = dialog["value"]?.GetValue<string>() ?? "";
-                var shot = dialog["shot"]?.GetValue<string>() ?? "";
-                var skipped = dialog["shotSkipped"]?.GetValue<string>() ?? "";
-                var shotPath = shot.Length > 0 ? Path.Combine(session.Dir, shot.Replace('/', Path.DirectorySeparatorChar)) : "";
+                var kind = SafeStr(dialog, "kind", "dialog");
+                var pageName = SafeStr(dialog, "pageName");
+                var text = SafeStr(dialog, "text");
+                var value = SafeStr(dialog, "value");
+                var shot = SafeStr(dialog, "shot");
+                var skipped = SafeStr(dialog, "shotSkipped");
+                var shotPath = RecordingView.SafeArtifactPath(session.Dir, shot) ?? "";
                 var dialogChildren = new NodeList
                 {
                     new Div
@@ -284,7 +342,7 @@ public sealed partial class RecordingsBrowser : Component
                         [
                             new Badge
                             {
-                                Key = "dlg-" + (dialog["seq"]?.ToString() ?? text),
+                                Key = "dlg-" + (SafeInt(dialog, "seq")?.ToString() ?? text),
                                 Variant = BadgeVariant.Warning,
                                 Children = [new Text(kind)],
                             },
@@ -333,7 +391,7 @@ public sealed partial class RecordingsBrowser : Component
                 {
                     Variant = ButtonVariant.Secondary,
                     Size = ControlSize.Small,
-                    Disabled = session.StepDirs.Count == 0,
+                    Disabled = session.StepDirs.Count == 0 && session.Dialogs.Count == 0,
                     OnClick = _ =>
                     {
                         var path = ExportHtml(session, Lang);
@@ -373,7 +431,17 @@ public sealed partial class RecordingsBrowser : Component
     private Node StepCard(RecordingSession session, string stepDir)
     {
         var name = Path.GetFileName(stepDir);
-        var shots = Directory.GetFiles(stepDir, "*.png").OrderBy(f => f, StringComparer.Ordinal).ToList();
+        List<string> shotFiles = [];
+        try
+        {
+            if (Directory.Exists(stepDir))
+            {
+                shotFiles = Directory.GetFiles(stepDir, "*.png").ToList();
+            }
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
+        var shots = RecordingView.OrderStepShots(shotFiles, PageNames(session));
         var images = new NodeList();
         foreach (var shot in shots)
         {
@@ -440,17 +508,17 @@ public sealed partial class RecordingsBrowser : Component
             html.Append("<h2>").Append(System.Net.WebUtility.HtmlEncode(tr("rec.dialogs", session.Dialogs.Count))).Append("</h2>");
             foreach (var dialog in session.Dialogs)
             {
-                var kind = dialog["kind"]?.GetValue<string>() ?? "dialog";
-                var pageName = dialog["pageName"]?.GetValue<string>() ?? "";
-                var text = dialog["text"]?.GetValue<string>() ?? "";
-                var value = dialog["value"]?.GetValue<string>() ?? "";
-                var shot = dialog["shot"]?.GetValue<string>() ?? "";
+                var kind = SafeStr(dialog, "kind", "dialog");
+                var pageName = SafeStr(dialog, "pageName");
+                var text = SafeStr(dialog, "text");
+                var value = SafeStr(dialog, "value");
+                var shot = SafeStr(dialog, "shot");
                 html.Append("<div class=\"step\"><strong>").Append(System.Net.WebUtility.HtmlEncode(kind + " · " + pageName))
                     .Append("</strong><p>").Append(System.Net.WebUtility.HtmlEncode(text.Length > 0 ? text : value)).Append("</p>");
                 if (shot.Length > 0)
                 {
-                    var shotPath = Path.Combine(session.Dir, shot.Replace('/', Path.DirectorySeparatorChar));
-                    if (File.Exists(shotPath))
+                    var shotPath = RecordingView.SafeArtifactPath(session.Dir, shot);
+                    if (shotPath is not null && File.Exists(shotPath))
                     {
                         html.Append("<img alt=\"").Append(System.Net.WebUtility.HtmlEncode(kind)).Append("\" src=\"data:image/png;base64,")
                             .Append(Convert.ToBase64String(File.ReadAllBytes(shotPath))).Append("\">");
@@ -463,7 +531,17 @@ public sealed partial class RecordingsBrowser : Component
         {
             html.Append("<div class=\"step\"><strong>#").Append(System.Net.WebUtility.HtmlEncode(Path.GetFileName(stepDir)))
                 .Append("</strong><div class=\"shots\">");
-            foreach (var shot in Directory.GetFiles(stepDir, "*.png").OrderBy(f => f, StringComparer.Ordinal))
+            List<string> shotFiles = [];
+            try
+            {
+                if (Directory.Exists(stepDir))
+                {
+                    shotFiles = Directory.GetFiles(stepDir, "*.png").ToList();
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            foreach (var shot in RecordingView.OrderStepShots(shotFiles, PageNames(session)))
             {
                 var data = Convert.ToBase64String(File.ReadAllBytes(shot));
                 html.Append("<div class=\"shot\"><img alt=\"")

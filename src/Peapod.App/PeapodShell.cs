@@ -371,6 +371,8 @@ public sealed partial class PeapodShell : Component
                     {
                         Engine = engine,
                         Lang = lang,
+                        Recording = state.Recording,
+                        RecordDir = state.RecordDir,
                         OnClose = () => _showRecordings.Value = false,
                     }
                     : new Div(),
@@ -392,11 +394,13 @@ public sealed partial class PeapodShell : Component
                     {
                         Engine = engine,
                         Lang = lang,
+                        Revision = _rev.Value,
                         OnClose = () => _panel.Value = null,
                     },
                     "evidence" => new EvidencePanel
                     {
                         Lang = lang,
+                        Revision = _rev.Value,
                         OnClose = () => _panel.Value = null,
                     },
                     _ => new Div(),
