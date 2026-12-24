@@ -36,8 +36,8 @@ public sealed partial class PeapodShell : Component
     public PeapodShell()
     {
         // 在构造阶段读取偏好，避免首帧 Build 里写 State 触发 AW1005 与额外重建。
-        var lang = LoadPreference("language", I18n.DefaultLang);
-        if (Array.IndexOf(I18n.Languages, lang) < 0)
+        var lang = I18n.Normalize(LoadPreference("language", I18n.DefaultLang));
+        if (lang.Length == 0)
         {
             lang = I18n.DefaultLang;
         }
@@ -487,7 +487,7 @@ public sealed partial class PeapodShell : Component
             return;
         }
         var engine = services.Engine;
-        _lang.Value = Array.IndexOf(I18n.Languages, v.Lang) >= 0 ? v.Lang : I18n.DefaultLang;
+        _lang.Value = I18n.Normalize(v.Lang) is { Length: > 0 } normalizedLang ? normalizedLang : I18n.DefaultLang;
         _themeMode.Value = v.Theme is "system" or "light" or "dark" ? v.Theme : "system";
         _scalePct = v.Scale is "100" or "125" or "150" ? v.Scale : "100";
         _defaultViewMode = v.ViewMode is "mobile" or "free" ? v.ViewMode : "desktop";

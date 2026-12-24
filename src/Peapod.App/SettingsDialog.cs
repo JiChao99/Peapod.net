@@ -95,7 +95,7 @@ public sealed partial class SettingsDialog : Component
                 {
                     Value = _lang.Value,
                     Size = ControlSize.Small,
-                    Options = I18n.Languages.Select(l => new SelectOption(l, l == "zh" ? "简体中文" : "English")).ToList(),
+                    Options = I18n.Languages.Select(l => new SelectOption(l, I18n.LanguageLabel(l))).ToList(),
                     ValueChanged = v => _lang.Value = v,
                 }),
                 Labeled(Tr("settings.theme"), new Select
@@ -137,7 +137,7 @@ public sealed partial class SettingsDialog : Component
                     [
                         new SelectOption("desktop", Tr("ui.viewMode.desktop")),
                         new SelectOption("mobile", Tr("ui.viewMode.mobile")),
-                        new SelectOption("free", "自由画布"),
+                        new SelectOption("free", Tr("ui.viewMode.free")),
                     ],
                     ValueChanged = v => _viewMode.Value = v,
                 }),

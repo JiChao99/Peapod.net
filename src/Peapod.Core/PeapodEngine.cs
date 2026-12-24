@@ -255,14 +255,15 @@ public sealed partial class PeapodEngine
 
     public void SetLang(string lang)
     {
-        if (Array.IndexOf(I18n.Languages, lang) < 0)
+        var normalized = I18n.Normalize(lang);
+        if (normalized.Length == 0)
         {
             return;
         }
         lock (_mu)
         {
-            _lang = lang;
-            _langPublished = lang;
+            _lang = normalized;
+            _langPublished = normalized;
         }
     }
 

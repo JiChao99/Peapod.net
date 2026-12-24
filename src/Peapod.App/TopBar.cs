@@ -102,11 +102,9 @@ public sealed partial class TopBar : Component
                     {
                         Value = Lang,
                         Size = ControlSize.Small,
-                        Options =
-                        [
-                            new SelectOption("zh", "简体中文"),
-                            new SelectOption("en", "English"),
-                        ],
+                        Options = I18n.Languages
+                            .Select(code => new SelectOption(code, I18n.LanguageLabel(code)))
+                            .ToList(),
                         ValueChanged = v => OnLangChange?.Invoke(v),
                     },
                 ],

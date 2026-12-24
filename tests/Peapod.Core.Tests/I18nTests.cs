@@ -39,18 +39,58 @@ public class I18nTests
     }
 
     [Fact]
-    public void BothCatalogsDefineTheSameKeys()
+    public void AllCatalogsDefineTheSameKeys()
     {
-        var zh = typeof(I18n).GetField("Zh", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
-            .GetValue(null) as Dictionary<string, string>;
-        var en = typeof(I18n).GetField("En", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
-            .GetValue(null) as Dictionary<string, string>;
+        Dictionary<string, string>? Catalog(string field) =>
+            typeof(I18n).GetField(field, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+                .GetValue(null) as Dictionary<string, string>;
+        var zh = Catalog("Zh");
         Assert.NotNull(zh);
-        Assert.NotNull(en);
-        var missingInEn = zh!.Keys.Where(k => !en!.ContainsKey(k)).ToList();
-        var missingInZh = en!.Keys.Where(k => !zh!.ContainsKey(k)).ToList();
-        Assert.Empty(missingInEn);
-        Assert.Empty(missingInZh);
+        foreach (var field in new[] { "En", "ZhHant", "Ja" })
+        {
+            var other = Catalog(field);
+            Assert.NotNull(other);
+            var missing = zh!.Keys.Where(k => !other!.ContainsKey(k)).ToList();
+            var extra = other!.Keys.Where(k => !zh!.ContainsKey(k)).ToList();
+            Assert.Empty(missing);
+            Assert.Empty(extra);
+        }
+    }
+
+    [Fact]
+    public void Tr_NormalizesLanguageAliasesAndTranslatesAllLocales()
+    {
+        Assert.Equal("zh-Hant", I18n.Normalize("zh-TW"));
+        Assert.Equal("zh-Hant", I18n.Normalize("zh_Hant"));
+        Assert.Equal("zh", I18n.Normalize("zh-Hans"));
+        Assert.Equal("ja", I18n.Normalize("ja-JP"));
+        Assert.Equal("en", I18n.Normalize("en-US"));
+        Assert.Equal(string.Empty, I18n.Normalize("fr"));
+
+        var traditional = I18n.Tr("zh-TW", "ui.start");
+        var japanese = I18n.Tr("ja", "ui.start");
+        Assert.Equal("開始任務", traditional);
+        Assert.Equal("タスクを開始", japanese);
+        Assert.NotEqual(traditional, I18n.Tr("zh", "ui.start"));
+        Assert.Equal("English", I18n.LanguageLabel("en"));
+        Assert.Equal("繁體中文", I18n.LanguageLabel("zh-TW"));
+        Assert.Equal("日本語", I18n.LanguageLabel("ja"));
+    }
+
+    [Fact]
+    public void NewTranslationsFormatArgumentsIncludingIndexedPlaceholders()
+    {
+        var hantInput = I18n.Tr("zh-Hant", "op.input", "你好", "搜尋框");
+        Assert.Contains("搜尋框", hantInput);
+        Assert.Contains("你好", hantInput);
+        Assert.True(hantInput.IndexOf("搜尋框", StringComparison.Ordinal) < hantInput.IndexOf("你好", StringComparison.Ordinal));
+        var jaInput = I18n.Tr("ja", "op.input", "こんにちは", "検索");
+        Assert.Contains("検索", jaInput);
+        Assert.Contains("こんにちは", jaInput);
+        Assert.Contains("2", I18n.Tr("zh-Hant", "notice.replayFailedMany", 2));
+        Assert.Contains("2", I18n.Tr("ja", "notice.replayFailedMany", 2));
+        Assert.Contains("1", I18n.Tr("zh-Hant", "err.pageCount"));
+        Assert.Contains("10", I18n.Tr("ja", "err.pageCount"));
     }
 
     [Fact]
