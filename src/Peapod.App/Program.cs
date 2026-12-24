@@ -1,5 +1,8 @@
+using System.Runtime.InteropServices;
+using System.Text;
 using AwA.Arc;
 using Peapod;
+using Peapod.Core;
 using AwAUI;
 using AwAUI.Desktop;
 using AwAUI.DevTools;
@@ -25,9 +28,16 @@ namespace Peapod
     /// </summary>
     internal static class Program
     {
+        [DllImport("kernel32.dll")]
+        private static extern bool AttachConsole(int dwProcessId);
+
         [STAThread]
         private static int Main(string[] args)
         {
+            if (Cli.IsCommand(args))
+            {
+                return RunCli(args);
+            }
             bool preferGpu = Array.IndexOf(args, "--software") < 0;
             bool openDevTools = Array.IndexOf(args, "--devtools") >= 0;
 
@@ -73,6 +83,47 @@ namespace Peapod
             finally
             {
                 application.Dispose();
+            }
+        }
+
+        private static int RunCli(string[] args)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                try
+                {
+                    // WinExe 默认没有控制台；从终端启动 CLI 子命令时附着到父控制台，
+                    // 标准输入输出已被重定向（管道/文件）时该调用失败但不影响读写。
+                    AttachConsole(-1);
+                }
+                catch
+                {
+                }
+            }
+            try
+            {
+                if (args[0] == "mcp")
+                {
+                    var utf8 = new UTF8Encoding(false);
+                    using var stdin = new StreamReader(Console.OpenStandardInput(), utf8);
+                    using var stdout = new StreamWriter(Console.OpenStandardOutput(), utf8) { AutoFlush = false };
+                    Cli.TryRun(args, stdin, stdout, Console.Error, out var code);
+                    stdout.Flush();
+                    return code;
+                }
+                Cli.TryRun(args, Console.In, Console.Out, Console.Error, out var exitCode);
+                return exitCode;
+            }
+            catch (Exception ex)
+            {
+                try
+                {
+                    Console.Error.WriteLine("peapod: " + ex.Message);
+                }
+                catch
+                {
+                }
+                return 1;
             }
         }
     }
