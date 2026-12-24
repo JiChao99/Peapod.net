@@ -21,23 +21,31 @@ public static class RecentTaskStore
     public static List<RecentTask> Sanitize(IEnumerable<RecentTask> input)
     {
         var output = new List<RecentTask>();
+        if (input is null)
+        {
+            return output;
+        }
         foreach (var item in input)
         {
-            if (item.Profile.Pages.Count is < 1 or > 10)
+            if (item?.Profile is null || item.Profile.Pages is not { Count: >= 1 and <= 10 } pages)
             {
                 continue;
             }
-            var title = item.Title.Trim();
+            if (pages.Any(p => p is null))
+            {
+                continue;
+            }
+            var title = (item.Title ?? string.Empty).Trim();
             if (title.Length > 80)
             {
                 title = title[..80];
             }
             if (title.Length == 0)
             {
-                var first = item.Profile.Pages[0];
+                var first = pages[0];
                 title = string.IsNullOrWhiteSpace(first.Name) ? PeapodEngine.DefaultPageName(first.Url) : first.Name.Trim();
             }
-            foreach (var page in item.Profile.Pages)
+            foreach (var page in pages)
             {
                 page.InjectJS = string.Empty;
             }
@@ -68,7 +76,15 @@ public static class RecentTaskStore
         {
             return [];
         }
+        catch (UnauthorizedAccessException)
+        {
+            return [];
+        }
         catch (JsonException)
+        {
+            return [];
+        }
+        catch (NotSupportedException)
         {
             return [];
         }

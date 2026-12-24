@@ -8,11 +8,28 @@ namespace Peapod.Core;
 /// </summary>
 public static class Urls
 {
+    public const int MaxUrlLength = 8192;
+
     /// <summary>校验用户输入的 URL，返回本地化错误文本；null 表示通过。</summary>
     public static string? Validate(string? raw, string lang)
     {
-        if (string.IsNullOrEmpty(raw) ||
-            !Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri) ||
+        if (string.IsNullOrEmpty(raw))
+        {
+            return I18n.Tr(lang, "err.urlInvalid");
+        }
+        var trimmed = raw.Trim(' ');
+        if (trimmed.Length > MaxUrlLength || trimmed.Contains('\\'))
+        {
+            return I18n.Tr(lang, "err.urlInvalid");
+        }
+        foreach (var ch in trimmed)
+        {
+            if (char.IsControl(ch) || char.IsWhiteSpace(ch))
+            {
+                return I18n.Tr(lang, "err.urlInvalid");
+            }
+        }
+        if (!Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) ||
             uri.Scheme.Length == 0)
         {
             return I18n.Tr(lang, "err.urlInvalid");
@@ -31,7 +48,7 @@ public static class Urls
             return I18n.Tr(lang, "err.urlCreds");
         }
         // .NET 对 %zz 这类非法转义有时会容忍，显式要求整串形态合法。
-        if (!Uri.IsWellFormedUriString(raw.Trim(), UriKind.Absolute))
+        if (!Uri.IsWellFormedUriString(trimmed, UriKind.Absolute))
         {
             return I18n.Tr(lang, "err.urlInvalid");
         }
