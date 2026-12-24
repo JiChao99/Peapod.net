@@ -13,6 +13,7 @@ public sealed class OperationQueue
     private TaskCompletionSource<bool>? _waiter;
     private bool _closed;
     private DateTime _lastStream = DateTime.MinValue;
+    private int _inFlight;
 
     public OperationQueue(TimeSpan delay)
     {
@@ -91,6 +92,7 @@ public sealed class OperationQueue
                     if (delay == TimeSpan.Zero)
                     {
                         _ops.RemoveAt(0);
+                        _inFlight++;
                         if (IsContinuous(op))
                         {
                             _lastStream = DateTime.UtcNow;
@@ -110,6 +112,30 @@ public sealed class OperationQueue
             lock (_gate)
             {
                 return _ops.Count;
+            }
+        }
+    }
+
+    /// <summary>已出队但尚未执行完成的操作数（供稳定判定等待在途操作）。</summary>
+    public int InFlight
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _inFlight;
+            }
+        }
+    }
+
+    /// <summary>标记一个已出队的操作执行完成。</summary>
+    public void Done()
+    {
+        lock (_gate)
+        {
+            if (_inFlight > 0)
+            {
+                _inFlight--;
             }
         }
     }

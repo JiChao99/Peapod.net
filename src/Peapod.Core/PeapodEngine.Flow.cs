@@ -68,7 +68,7 @@ public sealed partial class PeapodEngine
             {
                 continue;
             }
-            var pending = p.Queue.Count + (p.Replaying ? 1 : 0);
+            var pending = p.Queue.Count + p.Queue.InFlight + (p.Replaying ? 1 : 0);
             var snap = new FlowPageSnapshot
             {
                 Id = p.Id,

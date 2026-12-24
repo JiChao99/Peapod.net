@@ -31,6 +31,7 @@ public sealed partial class SetupPanel : Component
     private readonly State<string> _profileSel = new(string.Empty);
     private readonly State<string> _profileName = new(string.Empty);
     private readonly State<List<RecentTask>> _recents = new(new List<RecentTask>());
+    private readonly HashSet<string> _collapsed = new(StringComparer.Ordinal);
 
     protected override void OnMount()
     {
@@ -167,6 +168,18 @@ public sealed partial class SetupPanel : Component
             foreach (var recent in _recents.Value)
             {
                 var title = recent.Title;
+                var modeLabel = recent.Profile.ViewMode switch
+                {
+                    "mobile" => Tr("ui.viewMode.mobile"),
+                    "free" => Tr("ui.viewMode.free"),
+                    _ => Tr("ui.viewMode.desktop"),
+                };
+                var pageCount = recent.Profile.Pages.Count;
+                var meta = pageCount == 1 ? Tr("ui.recent.metaOne", modeLabel) : Tr("ui.recent.meta", pageCount, modeLabel);
+                if (recent.Profile.Pages.Count > 0 && recent.Profile.Pages[0].Url.Length > 0 && string.IsNullOrEmpty(recent.Profile.Template))
+                {
+                    meta += " · " + recent.Profile.Pages[0].Url;
+                }
                 children.Add(new Card
                 {
                     Key = "recent-" + recent.SavedAt + "-" + title,
@@ -180,6 +193,7 @@ public sealed partial class SetupPanel : Component
                         }
                         else
                         {
+                            _collapsed.Clear();
                             Engine.SetNotice(Tr("notice.recentLoaded", title));
                             Refresh();
                         }
@@ -192,7 +206,7 @@ public sealed partial class SetupPanel : Component
                             Children =
                             [
                                 new Text(title) { Style = "font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
-                                new Text(Tr("ui.recent.meta", recent.Profile.Pages.Count, recent.Profile.ViewMode))
+                                new Text(meta)
                                 {
                                     Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
                                 },
@@ -215,11 +229,35 @@ public sealed partial class SetupPanel : Component
                     Style = "display:flex;align-items:center;gap:4px;",
                     Children =
                     [
+                        pro && Engine.Configs.Count > 1
+                            ? new ArcButton
+                            {
+                                Variant = ButtonVariant.Ghost,
+                                Size = ControlSize.Small,
+                                OnClick = _ =>
+                                {
+                                    var collapse = Engine.Configs.Any(c => !_collapsed.Contains(c.Id));
+                                    foreach (var c in Engine.Configs)
+                                    {
+                                        if (collapse)
+                                        {
+                                            _collapsed.Add(c.Id);
+                                        }
+                                        else
+                                        {
+                                            _collapsed.Remove(c.Id);
+                                        }
+                                    }
+                                    Refresh();
+                                },
+                                Children = [new Text(Tr(Engine.Configs.Any(c => !_collapsed.Contains(c.Id)) ? "ui.page.collapseAll" : "ui.page.expandAll"))],
+                            }
+                            : new Div(),
                         new ArcButton
                         {
                             Variant = ButtonVariant.Ghost,
                             Size = ControlSize.Small,
-                            Disabled = running || templateMode,
+                            Disabled = running || templateMode || Engine.Configs.Count >= 10,
                             OnClick = _ => _bulkOpen.Value = !_bulkOpen.Value,
                             Children = [new Text(Tr("ui.bulk.open"))],
                         },
@@ -263,7 +301,14 @@ public sealed partial class SetupPanel : Component
                         Placeholder = Tr("ui.template.placeholder"),
                         Size = ControlSize.Small,
                         ValueChanged = v => Engine.Template = v,
-                        OnChange = _ => Refresh(),
+                        OnChange = _ =>
+                        {
+                            if (!string.IsNullOrWhiteSpace(Engine.Template) && Engine.MigrateConfigsIntoTemplate())
+                            {
+                                Engine.SetNotice(Tr("notice.templateMigrated"));
+                            }
+                            Refresh();
+                        },
                     },
                 ],
             });
@@ -544,6 +589,7 @@ public sealed partial class SetupPanel : Component
                                         }
                                         else
                                         {
+                                            _collapsed.Clear();
                                             Engine.SetNotice(Tr("notice.profileLoaded", name));
                                             Refresh();
                                         }
@@ -712,6 +758,7 @@ public sealed partial class SetupPanel : Component
     {
         var label = index == 0 ? Tr("ui.page.primary") : Tr("ui.page.n", index + 1);
         var name = string.IsNullOrWhiteSpace(cfg.Name) ? label : cfg.Name;
+        var collapsed = pro && _collapsed.Contains(cfg.Id);
         var cardChildren = new NodeList
         {
             new Div
@@ -760,30 +807,81 @@ public sealed partial class SetupPanel : Component
                                         Engine.RemovePage(cfg.Id);
                                         Refresh();
                                     },
-                                    disabled: running || Engine.Configs.Count <= 2),
+                                    disabled: running || Engine.Configs.Count <= 1),
+                            pro
+                                ? Ui.IconButton(
+                                    collapsed ? ArcIcons.ChevronDown : ArcIcons.ChevronUp,
+                                    Tr(collapsed ? "ui.page.expand" : "ui.page.collapse"),
+                                    _ =>
+                                    {
+                                        if (!_collapsed.Remove(cfg.Id))
+                                        {
+                                            _collapsed.Add(cfg.Id);
+                                        }
+                                        Refresh();
+                                    })
+                                : new Div(),
                         ],
                     },
                 ],
             },
-            new ArcInput
-            {
-                Value = cfg.Name,
-                Placeholder = Tr("ui.page.name"),
-                Size = ControlSize.Small,
-                Disabled = running,
-                ValueChanged = v => cfg.Name = v,
-            },
-            new ArcInput
-            {
-                Value = cfg.Url,
-                Placeholder = templateMode
-                    ? Tr("ui.page.path")
-                    : (index == 0 ? Tr("ui.page.urlPrimary") : Tr("ui.page.urlInherit")),
-                Size = ControlSize.Small,
-                Disabled = running,
-                ValueChanged = v => cfg.Url = v,
-            },
         };
+        if (collapsed)
+        {
+            var summary = string.IsNullOrWhiteSpace(cfg.Url)
+                ? (index == 0 ? Tr("ui.page.urlPrimary") : Tr("ui.page.urlInherit"))
+                : (templateMode ? Engine.TemplatePreview(cfg) : cfg.Url);
+            cardChildren.Add(new Div
+            {
+                Style = "display:flex;align-items:center;gap:8px;font-size:11px;color:var(--arc-text-muted);",
+                Children =
+                [
+                    new Text(summary) { Style = "flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
+                    new Text($"{PeapodEngine.ClampRes(cfg.ResW, Engine.ResW):0}x{PeapodEngine.ClampRes(cfg.ResH, Engine.ResH):0}")
+                    {
+                        Style = "flex:0 0 auto;",
+                    },
+                ],
+            });
+            return new Card
+            {
+                Key = cfg.Id,
+                Children =
+                [
+                    new Div
+                    {
+                        Style = "padding:9px 10px;display:flex;flex-direction:column;gap:4px;",
+                        Children = cardChildren,
+                    },
+                ],
+            };
+        }
+        cardChildren.Add(new ArcInput
+        {
+            Value = cfg.Name,
+            Placeholder = Tr("ui.page.name"),
+            Size = ControlSize.Small,
+            Disabled = running,
+            ValueChanged = v => cfg.Name = v,
+        });
+        if (templateMode)
+        {
+            cardChildren.Add(new Text(Tr("ui.page.path"))
+            {
+                Style = "font-size:11px;color:var(--arc-text-muted);",
+            });
+        }
+        cardChildren.Add(new ArcInput
+        {
+            Value = cfg.Url,
+            Placeholder = templateMode
+                ? Tr("ui.page.path")
+                : (index == 0 ? Tr("ui.page.urlPrimary") : Tr("ui.page.urlInherit")),
+            Size = ControlSize.Small,
+            Disabled = running,
+            ValueChanged = v => cfg.Url = v,
+            OnChange = _ => { if (templateMode) Refresh(); },
+        });
         if (templateMode)
         {
             cardChildren.Add(new ArcInput
@@ -793,6 +891,7 @@ public sealed partial class SetupPanel : Component
                 Size = ControlSize.Small,
                 Disabled = running,
                 ValueChanged = v => cfg.Vars = v,
+                OnChange = _ => Refresh(),
             });
             cardChildren.Add(new Text(Engine.TemplatePreview(cfg))
             {
@@ -866,6 +965,7 @@ public sealed partial class SetupPanel : Component
 
         return new Card
         {
+            Key = cfg.Id,
             Children =
             [
                 new Div

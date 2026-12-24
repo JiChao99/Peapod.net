@@ -22,10 +22,10 @@ public static class McpTools
             """{"type":"object","properties":{},"additionalProperties":false}"""),
 
         new("peapod_start",
-            "Open 2-10 pages and start mirroring. Returns once starting; poll peapod_status until running.",
+            "Open 1-10 pages and start mirroring. The first page is the primary. Returns once starting; poll peapod_status until running.",
             """
             {"type":"object","required":["pages"],"properties":{
-              "pages":{"type":"array","minItems":2,"maxItems":10,"items":{"type":"object","properties":{
+              "pages":{"type":"array","minItems":1,"maxItems":10,"description":"1-10 pages; the first page is the primary.","items":{"type":"object","properties":{
                 "name":{"type":"string","description":"Display name; defaults to Primary / Page N."},
                 "url":{"type":"string","description":"Full URL in plain mode; ignored in template mode (use vars+path)."},
                 "vars":{"type":"string","description":"Template-mode assignments, e.g. host=dev.example.com, lang=en."},
@@ -300,7 +300,7 @@ public static class McpTools
     {
         var lang = app.CurrentLang;
         var pagesNode = args["pages"] as JsonArray;
-        if (pagesNode is null || pagesNode.Count < 2 || pagesNode.Count > 10)
+        if (pagesNode is null || pagesNode.Count < 1 || pagesNode.Count > 10)
         {
             return (null, I18n.Tr(lang, "err.pageCount"));
         }
@@ -369,15 +369,19 @@ public static class McpTools
                 }
                 bas = clean;
                 var path = p["path"]?.GetValue<string>()?.Trim() ?? string.Empty;
-                if (path.Length == 0)
+                if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 {
-                    path = "/";
+                    return (null, I18n.Tr(lang, "err.templatePathURL"));
                 }
-                if (!path.StartsWith('/'))
+                try
                 {
-                    path = "/" + path;
+                    raw = Core.Template.AppendPath(bas, path);
                 }
-                raw = bas + path;
+                catch (FormatException)
+                {
+                    return (null, I18n.Tr(lang, "err.pageURL", displayName, I18n.Tr(lang, "err.urlInvalid")));
+                }
                 err = Urls.Validate(raw, lang);
                 if (err is not null)
                 {

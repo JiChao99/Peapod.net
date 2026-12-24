@@ -404,9 +404,12 @@ public sealed partial class PeapodShell : Component
             ],
         };
 
-        var mcpLine = services.Mcp is { } mcp
-            ? $"MCP {mcp.Url} · {Tr(lang, "ui.runtime.hint", state.Pages.Count)}"
+        var runtimeHint = state.Pages.Count == 1
+            ? Tr(lang, "ui.runtime.hint.single")
             : Tr(lang, "ui.runtime.hint", state.Pages.Count);
+        var mcpLine = services.Mcp is { } mcp
+            ? $"MCP {mcp.Url} · {runtimeHint}"
+            : runtimeHint;
 
         var statusBar = new Div
         {

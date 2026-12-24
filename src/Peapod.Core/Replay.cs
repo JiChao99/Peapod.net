@@ -9,6 +9,7 @@ public sealed class ReplayRun
     public int Total;
     public int Done;
     public int Skipped;
+    public int Failed;
     public bool Active;
     public string Err = string.Empty;
     public readonly CancellationTokenSource Quit = new();

@@ -313,12 +313,12 @@ public sealed partial class PeapodEngine
         }
     }
 
-    /// <summary>删除一行设置：至少保留两行，且不删主页面。</summary>
+    /// <summary>删除一行设置：至少保留一行，且不删主页面。</summary>
     public void RemovePage(string id)
     {
         lock (_mu)
         {
-            if (Configs.Count <= 2)
+            if (Configs.Count <= 1)
             {
                 return;
             }
@@ -376,7 +376,7 @@ public sealed partial class PeapodEngine
 
     private (StartRequest Req, string? Error) BuildRequestLocked()
     {
-        if (Configs.Count < 2 || Configs.Count > 10)
+        if (Configs.Count < 1 || Configs.Count > 10)
         {
             return (new StartRequest(), Tr("err.pageCount"));
         }
@@ -412,6 +412,12 @@ public sealed partial class PeapodEngine
             }
             else
             {
+                var rawPath = (cfg.Url ?? string.Empty).Trim();
+                if (rawPath.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    rawPath.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    return (new StartRequest(), Tr("err.templatePathURL"));
+                }
                 var (vars, bad) = Core.Template.ParseVars(cfg.Vars);
                 if (bad.Length > 0)
                 {
@@ -433,16 +439,14 @@ public sealed partial class PeapodEngine
                     return (new StartRequest(), Tr("err.templateBase", CfgName(cfg, i)));
                 }
                 bas = clean;
-                var path = cfg.Url.Trim();
-                if (path.Length == 0)
+                try
                 {
-                    path = "/";
+                    raw = Core.Template.AppendPath(clean, rawPath);
                 }
-                if (!path.StartsWith('/'))
+                catch (FormatException)
                 {
-                    path = "/" + path;
+                    return (new StartRequest(), Tr("err.pageURL", CfgName(cfg, i), Tr("err.urlInvalid")));
                 }
-                raw = bas + path;
                 err = Urls.Validate(raw, CurrentLang);
                 if (err is not null)
                 {
@@ -472,7 +476,42 @@ public sealed partial class PeapodEngine
     }
 
     /// <summary>面板里的模板实时预览。</summary>
-    public string TemplatePreview(PageConfig cfg) => Core.Template.Preview(Template, cfg.Vars, cfg.Url);
+    public string TemplatePreview(PageConfig cfg) => Core.Template.Preview(Template, cfg.Vars, cfg.Url, CurrentLang);
+
+    /// <summary>
+    /// 进入模板模式时把现有完整页面 URL 原地迁移为模板变量与可选路径
+    /// （对应 Go 版 migrateConfigsIntoTemplate）；返回是否改写了任意一行。
+    /// </summary>
+    public bool MigrateConfigsIntoTemplate()
+    {
+        lock (_mu)
+        {
+            var tmpl = (Template ?? string.Empty).Trim();
+            if (tmpl.Length == 0)
+            {
+                return false;
+            }
+            var changed = false;
+            foreach (var cfg in Configs)
+            {
+                var raw = (cfg.Url ?? string.Empty).Trim();
+                if (!raw.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !raw.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+                var (vars, path, ok) = Core.Template.MigrateUrlIntoTemplate(tmpl, raw);
+                if (!ok)
+                {
+                    continue;
+                }
+                cfg.Vars = vars;
+                cfg.Url = path;
+                changed = true;
+            }
+            return changed;
+        }
+    }
 
     // ---------------------------------------------------------------- 任务生命周期
 
@@ -958,7 +997,7 @@ public sealed partial class PeapodEngine
             if (_replay is not null)
             {
                 st.Replay = new ReplayState(_replay.Active, _replay.Done, _replay.Total, _replay.Skipped,
-                    _replay.Err.Length > 0 ? _replay.Err : null);
+                    _replay.Err.Length > 0 ? _replay.Err : null, _replay.Failed);
             }
             return (st, pages);
         }

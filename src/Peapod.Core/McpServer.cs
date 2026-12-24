@@ -16,7 +16,7 @@ namespace Peapod.Core;
 public sealed class McpServer : IDisposable
 {
     public const string Instructions =
-        "Peapod mirrors one primary web page onto 2-10 follower pages. " +
+        "Peapod opens 1-10 pages total: one primary web page and up to nine follower pages. " +
         "Use peapod_status to inspect the task and pages, peapod_start to open pages, " +
         "peapod_navigate to move the primary (followers follow via navigation follow), " +
         "peapod_send_operation to replay a click/input/scroll on followers, peapod_screenshot " +

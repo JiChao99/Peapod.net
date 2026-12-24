@@ -23,7 +23,7 @@ public class McpTests
         var msg = JsonNode.Parse(body!)!;
         Assert.Equal("2.0", msg["jsonrpc"]!.GetValue<string>());
         Assert.Equal("peapod", msg["result"]!["serverInfo"]!["name"]!.GetValue<string>());
-        Assert.Contains("Peapod mirrors one primary web page", msg["result"]!["instructions"]!.GetValue<string>());
+        Assert.Contains("Peapod opens 1-10 pages", msg["result"]!["instructions"]!.GetValue<string>());
     }
 
     [Fact]
@@ -93,12 +93,23 @@ public class McpTests
         var body = await server.DispatchAsync(
             """
             {"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"peapod_start",
-             "arguments":{"pages":[{"url":"https://a.com"}]}}}
+             "arguments":{"pages":[]}}}
             """);
         var msg = JsonNode.Parse(body!)!;
         Assert.True(msg["result"]!["isError"]!.GetValue<bool>());
         var text = msg["result"]!["content"]![0]!["text"]!.GetValue<string>();
-        Assert.Contains("2", text);
+        Assert.Contains("1", text);
+    }
+
+    [Fact]
+    public void ResolveStartRequest_AllowsSinglePage()
+    {
+        var engine = new PeapodEngine();
+        var args = JsonNode.Parse("""{"pages":[{"url":"https://a.com"}]}""")!.AsObject();
+        var (req, err) = McpTools.ResolveStartRequest(engine, args);
+        Assert.Null(err);
+        Assert.Single(req!.Pages);
+        Assert.Equal("https://a.com", req.Pages[0].Url);
     }
 
     [Fact]

@@ -91,9 +91,9 @@ public class EngineSetupTests
     }
 
     [Fact]
-    public void BuildRequest_RejectsQueryOrFragmentTemplateBase()
+    public void BuildRequest_RejectsFragmentAndBareQueryTemplateBase()
     {
-        foreach (var tmpl in new[] { "https://{host}/?lang={lang}", "https://{host}/{lang}#x" })
+        foreach (var tmpl in new[] { "https://{host}/?", "https://{host}/{lang}#x" })
         {
             var app = new PeapodEngine();
             app.Template = tmpl;
@@ -103,6 +103,62 @@ public class EngineSetupTests
             Assert.NotNull(err);
             Assert.Contains("模板基址", err);
         }
+    }
+
+    [Fact]
+    public void BuildRequest_TemplateQueryVariantsAndFollow()
+    {
+        var app = new PeapodEngine();
+        app.Template = "https://{host}/?lang={lang}";
+        app.Configs[0].Vars = "host=example.com, lang=en";
+        app.Configs[1].Vars = "host=example.com, lang=zh";
+        app.Configs[2].Vars = "host=example.com, lang=ja";
+        app.Configs[2].Url = "/shop?lang=ja&cur=usd";
+        var (req, err) = app.BuildRequest();
+        Assert.Null(err);
+        Assert.Equal("https://example.com/?lang=en", req.Pages[0].Url);
+        Assert.Equal("https://example.com?lang=en", req.Pages[0].Base);
+        Assert.Equal("https://example.com/shop?cur=usd&lang=ja", req.Pages[2].Url);
+        Assert.Equal("https://example.com/shop?lang=en", Template.Preview("https://{host}/?lang={lang}", "host=example.com, lang=en", "/shop"));
+        Assert.Equal("https://example.com/home?page=3&lang=zh",
+            NavFollow.MapNavigation(req.Pages[0].Base, req.Pages[1].Base, "https://example.com/home?page=3&lang=en"));
+        Assert.Equal("https://example.com/home?lang=zh",
+            NavFollow.MapNavigation(req.Pages[0].Base, req.Pages[1].Base, "https://example.com/home"));
+    }
+
+    [Fact]
+    public void BuildRequest_RejectsFullUrlInTemplatePath()
+    {
+        var app = new PeapodEngine();
+        app.Template = "https://{host}/{lang}";
+        app.Configs[0].Vars = "host=a.com, lang=en";
+        app.Configs[0].Url = "https://a.com/en/shop";
+        var (_, err) = app.BuildRequest();
+        Assert.NotNull(err);
+        Assert.Contains("完整网址", err);
+    }
+
+    [Fact]
+    public void MigrateConfigsIntoTemplate_RewritesMatchingUrls()
+    {
+        var app = new PeapodEngine();
+        app.Configs[0].Url = "https://a.com/en/shop?x=1#top";
+        app.Configs[1].Url = "https://b.com/de";
+        app.Configs[2].Url = "https://other.net/";
+        app.Template = "https://{host}/{lang}";
+        Assert.True(app.MigrateConfigsIntoTemplate());
+        Assert.Equal("host=a.com, lang=en", app.Configs[0].Vars);
+        Assert.Equal("/shop?x=1#top", app.Configs[0].Url);
+        Assert.Equal("host=b.com, lang=de", app.Configs[1].Vars);
+        Assert.Equal("", app.Configs[1].Url);
+        Assert.Equal("https://other.net/", app.Configs[2].Url);
+        Assert.False(app.MigrateConfigsIntoTemplate());
+        app.Configs[2].Vars = "host=other.net, lang=en";
+        app.Configs[2].Url = "/other";
+        var (req, err) = app.BuildRequest();
+        Assert.Null(err);
+        Assert.Equal("https://a.com/en/shop?x=1#top", req.Pages[0].Url);
+        Assert.Equal("https://b.com/de/", req.Pages[1].Url);
     }
 
     [Fact]
@@ -168,9 +224,16 @@ public class EngineSetupTests
         var app = new PeapodEngine();
         app.Configs.RemoveAt(1);
         app.Configs.RemoveAt(1);
-        var (_, err) = app.BuildRequest();
-        Assert.NotNull(err);
-        Assert.Contains("2 到 10", err);
+        app.Configs[0].Url = "https://a.com/";
+        var (req, err) = app.BuildRequest();
+        Assert.Null(err);
+        Assert.Single(req.Pages);
+
+        var empty = new PeapodEngine();
+        empty.Configs.Clear();
+        var (_, emptyErr) = empty.BuildRequest();
+        Assert.NotNull(emptyErr);
+        Assert.Contains("1 到 10", emptyErr);
 
         while (app.Configs.Count < 10)
         {
@@ -182,14 +245,16 @@ public class EngineSetupTests
     }
 
     [Fact]
-    public void RemovePage_KeepsTwoAndNeverRemovesPrimary()
+    public void RemovePage_KeepsOneAndNeverRemovesPrimary()
     {
         var app = new PeapodEngine();
         app.RemovePage(app.Configs[0].Id);
         Assert.Equal(3, app.Configs.Count);
         app.RemovePage(app.Configs[1].Id);
         app.RemovePage(app.Configs[1].Id);
-        Assert.Equal(2, app.Configs.Count);
+        Assert.Single(app.Configs);
         Assert.Equal("c1", app.Configs[0].Id);
+        app.RemovePage(app.Configs[0].Id);
+        Assert.Single(app.Configs);
     }
 }

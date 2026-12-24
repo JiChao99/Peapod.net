@@ -343,7 +343,7 @@ public sealed partial class PeapodEngine
 
     // ---------------------------------------------------------------- 回放工作协程
 
-    private async Task ReplayWorkerAsync(PageRecord p)
+    internal async Task ReplayWorkerAsync(PageRecord p)
     {
         while (true)
         {
@@ -360,12 +360,19 @@ public sealed partial class PeapodEngine
             {
                 return;
             }
-            if (op.Type == Operation.NavBarrier)
+            try
             {
-                await ApplyNavBarrierAsync(p).ConfigureAwait(false);
-                continue;
+                if (op.Type == Operation.NavBarrier)
+                {
+                    await ApplyNavBarrierAsync(p).ConfigureAwait(false);
+                    continue;
+                }
+                await ReplayOnceAsync(p, op).ConfigureAwait(false);
             }
-            await ReplayOnceAsync(p, op).ConfigureAwait(false);
+            finally
+            {
+                p.Queue.Done();
+            }
         }
     }
 
@@ -447,7 +454,7 @@ public sealed partial class PeapodEngine
     /// </summary>
     internal string ReconcileNavLocked(PageRecord p, bool navigating)
     {
-        if (p.Closed || !p.SyncOn || p.Status == "paused" || p.Replaying || p.Queue.Count > 0)
+        if (p.Closed || !p.SyncOn || p.Status == "paused" || p.Replaying || p.Queue.Count > 0 || p.Queue.InFlight > 0)
         {
             return string.Empty;
         }
@@ -614,8 +621,13 @@ public sealed partial class PeapodEngine
             {
                 return;
             }
+            var wasPaused = p.Status == "paused";
             p.Status = "paused";
             p.LastError = new SyncError(p.Id, op.Type, Operation.ErrorCode(cause), cause);
+            if (!wasPaused && _replay is { Active: true } rp && rp.TaskId == _taskId)
+            {
+                rp.Failed++;
+            }
         }
         PushState();
     }
@@ -651,7 +663,7 @@ public sealed partial class PeapodEngine
                 f.PendingNav = string.Empty;
                 continue;
             }
-            if (f.Queue.Count > 0 || f.Replaying || DateTime.UtcNow - f.NavPendingAt < NavFollowGrace)
+            if (f.Queue.Count > 0 || f.Queue.InFlight > 0 || f.Replaying || DateTime.UtcNow - f.NavPendingAt < NavFollowGrace)
             {
                 f.PendingNav = target;
                 f.Queue.Push(new Operation { Type = Operation.NavBarrier });
