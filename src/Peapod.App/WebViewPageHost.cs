@@ -12,7 +12,8 @@ namespace Peapod;
 public sealed class WebViewPageHost : IPageHost
 {
     private readonly string _pageId;
-    private readonly string _origin;
+    private string _origin;
+    private readonly bool _isPrimary;
     private readonly Action<string, string, bool, string?, int?, int?>? _onNavCompleted;
     private readonly Action<string, string, bool>? _onNavStarted;
     private readonly Action<string>? _onDomReady;
@@ -28,10 +29,12 @@ public sealed class WebViewPageHost : IPageHost
         Action<string, string, string> onMessage,
         Action<string>? onStateChanged = null,
         Action<string, string, bool>? onNavStarted = null,
-        Action<string, string, string, string, string, string, string>? onDialog = null)
+        Action<string, string, string, string, string, string, string>? onDialog = null,
+        string lang = "zh")
     {
         _pageId = req.Page.Id;
         _origin = req.Origin;
+        _isPrimary = req.Page.IsPrimary;
         _onNavCompleted = onNavCompleted;
         _onNavStarted = onNavStarted;
         _onDomReady = onDomReady;
@@ -44,6 +47,7 @@ public sealed class WebViewPageHost : IPageHost
             EnableDevTools = true,
             AllowJavaScript = true,
             AutoplayPolicy = WebViewAutoplayPolicy.AllowAll,
+            MaxWebMessageBytes = 1 << 20,
         };
         if (!string.IsNullOrWhiteSpace(req.Request.UserAgent))
         {
@@ -51,8 +55,10 @@ public sealed class WebViewPageHost : IPageHost
         }
         if (req.ShareStorage)
         {
-            // 共享存储：所有页共用同一 profile（Cookie 与缓存互通）。
-            options.ProfileDirectory = Path.Combine(Path.GetTempPath(), "peapod-shared-profile");
+            // 共享存储：所有页共用本任务专用的临时 profile（Cookie 与缓存互通），停止时由引擎删除。
+            options.ProfileDirectory = !string.IsNullOrEmpty(req.ProfileDirectory)
+                ? req.ProfileDirectory
+                : Path.Combine(Path.GetTempPath(), "peapod-shared-" + Guid.NewGuid().ToString("N"));
         }
         else
         {
@@ -63,7 +69,9 @@ public sealed class WebViewPageHost : IPageHost
         }
         if (_origin.Length > 0)
         {
-            options.AllowedMessageOrigins.Add(_origin);
+            // 允许后端转发任意来源的消息，真正的 origin 锁由 AppServices 按页面当前地址逐条校验
+            // （页面跳转到登录/重定向站点后仍可同步，同时阻止其它来源注入）。
+            options.AllowedMessageOrigins.Add("*");
         }
 
         Controller = new WebViewController(options);
@@ -74,7 +82,7 @@ public sealed class WebViewPageHost : IPageHost
         }
         if (req.Request.PrimaryOnly && !req.Page.IsPrimary)
         {
-            Controller.AddPreloadScript(Scripts.PrimaryOnlyGuard("仅主页面可操作 · Primary page only"));
+            Controller.AddPreloadScript(Scripts.PrimaryOnlyGuard(I18n.Tr(lang, "primaryOnly.guard")));
         }
         if (req.Request.Record)
         {
@@ -86,11 +94,23 @@ public sealed class WebViewPageHost : IPageHost
         }
 
         // 导航在“提交前”就上报一次：主页面一旦开始导航，跟随页立即跟上（对齐 Go 版的 ContentLoading）。
+        // 子框架导航不改页面状态，也不更新 IPC 的 origin 白名单。
         Controller.NavigationStarting += e =>
+        {
+            if (!e.IsMainFrame)
+            {
+                return;
+            }
+            _origin = Urls.OriginOf(e.Uri.ToString());
             _onNavStarted?.Invoke(_pageId, e.Uri.ToString(), e.IsRedirect);
+        };
 
         Controller.NavigationCompleted += e =>
         {
+            if (e.IsSuccess)
+            {
+                _origin = Urls.OriginOf(e.Uri.ToString());
+            }
             if (!e.IsSuccess)
             {
                 Console.Error.WriteLine(
@@ -129,7 +149,18 @@ public sealed class WebViewPageHost : IPageHost
                 WebScriptDialogKind.BeforeUnload => "beforeunload",
                 _ => "alert",
             };
-            _onDialog?.Invoke(_pageId, kind, string.Empty, e.Message ?? string.Empty, string.Empty, e.DefaultPromptText ?? string.Empty, _origin);
+            var origin = !string.IsNullOrEmpty(e.Origin) ? e.Origin : _origin;
+            _onDialog?.Invoke(_pageId, kind, string.Empty, e.Message ?? string.Empty, string.Empty, e.DefaultPromptText ?? string.Empty, origin);
+            if (!_isPrimary)
+            {
+                // 跟随页上的原生弹窗不阻塞同步/回放：自动确认，prompt 返回默认值（仍记录文本）。
+                e.Handled = true;
+                e.Accepted = true;
+                if (e.Kind == WebScriptDialogKind.Prompt)
+                {
+                    e.ResultText = e.DefaultPromptText ?? string.Empty;
+                }
+            }
         };
     }
 

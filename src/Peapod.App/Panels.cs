@@ -420,6 +420,7 @@ public sealed partial class FlowPanel : Component
 {
     public PeapodEngine Engine { get; set; } = new();
     public string Lang { get; set; } = "zh";
+    public int Revision { get; set; }
     public Action? OnClose { get; set; }
 
     private readonly State<List<FlowStep>> _steps = new(new List<FlowStep>());
@@ -441,7 +442,8 @@ public sealed partial class FlowPanel : Component
 
     protected override Node Build()
     {
-        var steps = _steps.Value;
+        _ = Revision;
+        var steps = Engine.FlowStepsSnapshot();
         var selectedSeq = _selected.Value;
         FlowStep? selected = steps.FirstOrDefault(s => s.Seq == selectedSeq) ?? steps.LastOrDefault();
         var list = new NodeList();
@@ -491,7 +493,7 @@ public sealed partial class FlowPanel : Component
                         {
                             Key = "fp-" + page.Id,
                             Variant = page.Diverged ? BadgeVariant.Warning : page.Status == "ready" ? BadgeVariant.Success : BadgeVariant.Secondary,
-                            Children = [new Text(page.Status)],
+                            Children = [new Text(Tr("page." + page.Status))],
                         },
                         new Text(page.Name) { Style = "font-weight:600;white-space:nowrap;" },
                         new Text(page.Url) { Style = "color:var(--arc-text-muted);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
@@ -501,13 +503,34 @@ public sealed partial class FlowPanel : Component
             if (selected.RecSeq > 0 && selected.RecDir.Length > 0)
             {
                 var dir = Path.Combine(selected.RecDir, "steps", selected.RecSeq.ToString("D4"));
+                var added = false;
                 if (Directory.Exists(dir))
                 {
                     foreach (var shot in Directory.GetFiles(dir, "*.png").OrderBy(f => f, StringComparer.Ordinal))
                     {
-                        detail.Add(new Image { Source = shot, Alt = Path.GetFileName(shot), Width = 220 });
+                        var path = RecordingView.SafeArtifactPath(selected.RecDir, Path.GetRelativePath(selected.RecDir, shot));
+                        if (path is null)
+                        {
+                            continue;
+                        }
+                        try
+                        {
+                            var data = "data:image/png;base64," + Convert.ToBase64String(File.ReadAllBytes(path));
+                            detail.Add(new Image { Source = data, Alt = Path.GetFileName(shot), Width = 220 });
+                            added = true;
+                        }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
                     }
                 }
+                if (!added)
+                {
+                    detail.Add(new Text(Tr("rec.noShots")) { Style = "font-size:11px;color:var(--arc-text-muted);" });
+                }
+            }
+            else if (selected.RecSeq == 0)
+            {
+                detail.Add(new Text(Tr("rec.noShots")) { Style = "font-size:11px;color:var(--arc-text-muted);" });
             }
         }
         return new Div
@@ -560,19 +583,30 @@ public sealed partial class FlowPanel : Component
 public sealed partial class EvidencePanel : Component
 {
     public string Lang { get; set; } = "zh";
+    public int Revision { get; set; }
     public Action? OnClose { get; set; }
 
     private readonly State<List<EvidenceItem>> _items = new(new List<EvidenceItem>());
+    private int _lastRevision = -1;
 
     private string Tr(string key, params object?[] args) => I18n.Tr(Lang, key, args);
 
     protected override void OnMount() => Refresh();
 
-    private void Refresh() => _items.Value = Evidence.Scan(Lang);
+    private void Refresh()
+    {
+        _lastRevision = Revision;
+        _items.Value = Evidence.Scan(Lang);
+    }
 
     protected override Node Build()
     {
         var items = _items.Value;
+        if (Revision != _lastRevision)
+        {
+            _lastRevision = Revision;
+            items = Evidence.Scan(Lang);
+        }
         var rows = new NodeList();
         if (items.Count == 0)
         {

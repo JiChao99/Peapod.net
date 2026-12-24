@@ -13,6 +13,8 @@ public sealed class PageCreateRequest
     public required string Origin { get; init; }
     /// <summary>本任务是否共享存储（共享时所有页共用同一 profile）。</summary>
     public required bool ShareStorage { get; init; }
+    /// <summary>共享存储时本任务专用的临时 profile 目录（停任务时由引擎清理）。</summary>
+    public string ProfileDirectory { get; init; } = string.Empty;
 }
 
 /// <summary>
@@ -118,6 +120,8 @@ public sealed partial class PeapodEngine
     public static readonly TimeSpan ReplayEvalTimeout = TimeSpan.FromSeconds(5);
     /// <summary>单页截图默认预算。</summary>
     public static readonly TimeSpan CaptureTimeout = TimeSpan.FromSeconds(10);
+    /// <summary>启动倒计时（测试可改为 0）。</summary>
+    internal TimeSpan StartDelay { get; set; } = TimeSpan.FromSeconds(3);
 
     private readonly object _mu = new();
 
@@ -135,6 +139,7 @@ public sealed partial class PeapodEngine
 
     internal Recorder? _rec;
     internal ReplayRun? _replay;
+    private string _sharedProfileDir = string.Empty;
 
     private string _lang = I18n.DefaultLang;
     private string _langPublished = I18n.DefaultLang;
@@ -576,7 +581,7 @@ public sealed partial class PeapodEngine
         {
             try
             {
-                await Task.Delay(TimeSpan.FromSeconds(3), token).ConfigureAwait(false);
+                await Task.Delay(StartDelay, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -602,8 +607,10 @@ public sealed partial class PeapodEngine
         {
             if (_status == "starting" && _startCts is not null)
             {
-                _startCts.Cancel();
+                var cts = _startCts;
                 _startCts = null;
+                cts.Cancel();
+                cts.Dispose();
             }
         }
         PushState();
@@ -628,8 +635,10 @@ public sealed partial class PeapodEngine
             }
             if (_status == "starting" && _startCts is not null)
             {
-                _startCts.Cancel();
+                var cts = _startCts;
                 _startCts = null;
+                cts.Cancel();
+                cts.Dispose();
             }
             _status = "stopping";
             pages = [];
@@ -760,16 +769,27 @@ public sealed partial class PeapodEngine
 
     private async Task CreatePagesAsync(string taskId, StartRequest req, string lang)
     {
-        IPageHost? shared = null;
-        if (req.ShareStorage && PageFactory is not null)
+        var sharedDir = string.Empty;
+        if (req.ShareStorage)
         {
-            shared = await PageFactory.Invoke(new PageCreateRequest
+            sharedDir = Path.Combine(Path.GetTempPath(), "peapod-shared-" + taskId + "-" + Guid.NewGuid().ToString("N"));
+            try
             {
-                Page = new PageRecord { Id = "shared" },
-                Request = req,
-                Origin = string.Empty,
-                ShareStorage = true,
-            }).ConfigureAwait(false);
+                Directory.CreateDirectory(sharedDir);
+            }
+            catch
+            {
+                sharedDir = string.Empty;
+            }
+            lock (_mu)
+            {
+                if (_taskId != taskId || _status != "starting")
+                {
+                    TryDeleteDirectory(sharedDir);
+                    return;
+                }
+                _sharedProfileDir = sharedDir;
+            }
         }
 
         var canvasDefaults = CanvasDefaultLayouts(req);
@@ -779,7 +799,11 @@ public sealed partial class PeapodEngine
             {
                 if (_taskId != taskId || _status != "starting")
                 {
-                    shared?.Dispose();
+                    var orphan = ClearSharedProfileDirLocked(sharedDir);
+                    if (orphan.Length > 0)
+                    {
+                        TryDeleteDirectory(orphan);
+                    }
                     return;
                 }
             }
@@ -819,6 +843,7 @@ public sealed partial class PeapodEngine
                         Request = req,
                         Origin = Urls.OriginOf(rp.Url),
                         ShareStorage = req.ShareStorage,
+                        ProfileDirectory = sharedDir,
                     }).ConfigureAwait(false);
                 }
             }
@@ -846,7 +871,11 @@ public sealed partial class PeapodEngine
                 if (_taskId != taskId || _status != "starting")
                 {
                     host.Dispose();
-                    shared?.Dispose();
+                    var orphan = ClearSharedProfileDirLocked(sharedDir);
+                    if (orphan.Length > 0)
+                    {
+                        TryDeleteDirectory(orphan);
+                    }
                     return;
                 }
                 _pages[id] = page;
@@ -864,7 +893,6 @@ public sealed partial class PeapodEngine
             }
             _ = ReplayWorkerAsync(page);
         }
-        shared?.Dispose();
 
         // 录制器在仍处于 starting 时挂上：状态一变 running 操作就会派发，不会掉进录制空窗。
         if (req.Record)
@@ -923,6 +951,8 @@ public sealed partial class PeapodEngine
                 }
             }
         }
+        string sharedDir;
+        CancellationTokenSource? startCts;
         lock (_mu)
         {
             StopRecordingLocked();
@@ -935,8 +965,12 @@ public sealed partial class PeapodEngine
             _order.Clear();
             _activeId = string.Empty;
             _primaryId = string.Empty;
+            startCts = _startCts;
             _startCts = null;
             _taskViewMode = string.Empty;
+            _lastRequest = null;
+            sharedDir = _sharedProfileDir;
+            _sharedProfileDir = string.Empty;
             if (failed)
             {
                 _status = "cleanup-error";
@@ -948,7 +982,49 @@ public sealed partial class PeapodEngine
                 _message = string.Empty;
             }
         }
+        if (sharedDir.Length > 0)
+        {
+            await Task.Run(() => TryDeleteDirectory(sharedDir)).ConfigureAwait(false);
+        }
+        startCts?.Dispose();
         PushState();
+    }
+
+    private string ClearSharedProfileDirLocked(string dir)
+    {
+        if (dir.Length > 0 && string.Equals(_sharedProfileDir, dir, StringComparison.Ordinal))
+        {
+            _sharedProfileDir = string.Empty;
+            return dir;
+        }
+        return string.Empty;
+    }
+
+    private static void TryDeleteDirectory(string dir)
+    {
+        if (string.IsNullOrEmpty(dir))
+        {
+            return;
+        }
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            try
+            {
+                if (Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+                return;
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return;
+            }
+            Thread.Sleep(200);
+        }
     }
 
     // ---------------------------------------------------------------- 快照
@@ -970,7 +1046,7 @@ public sealed partial class PeapodEngine
                 Message = _message,
                 Notice = _notice,
                 PrimaryOnly = _lastRequest?.PrimaryOnly ?? PrimaryOnly,
-                SyncDelayMs = _lastRequest?.SyncDelayMs ?? ParseSyncDelay(SyncDelay),
+                SyncDelayMs = _lastRequest?.SyncDelayMs ?? 0,
                 Pages = new List<PageState>(_order.Count),
                 Errors = [],
             };

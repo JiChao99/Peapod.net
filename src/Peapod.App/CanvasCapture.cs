@@ -9,6 +9,8 @@ namespace Peapod;
 public static class CanvasCapture
 {
     private const int HeaderH = 40;
+    private const int MaxDimension = 8192;
+    private const double MaxPixels = 16_000_000;
 
     public static async Task<string?> CaptureCanvasAsync(PeapodEngine engine, string lang)
     {
@@ -54,19 +56,45 @@ public static class CanvasCapture
             maxX = Math.Max(maxX, p.CanvasX + p.CanvasW);
             maxY = Math.Max(maxY, p.CanvasY + h);
         }
-        var outW = (int)Math.Ceiling(Math.Max(1, maxX) + 16);
-        var outH = (int)Math.Ceiling(Math.Max(1, maxY) + 16);
+        var rawW = Math.Ceiling(Math.Max(1, maxX) + 16);
+        var rawH = Math.Ceiling(Math.Max(1, maxY) + 16);
+        var scale = 1.0;
+        if (rawW > MaxDimension)
+        {
+            scale = Math.Min(scale, MaxDimension / rawW);
+        }
+        if (rawH > MaxDimension)
+        {
+            scale = Math.Min(scale, MaxDimension / rawH);
+        }
+        if (rawW * rawH > MaxPixels)
+        {
+            scale = Math.Min(scale, Math.Sqrt(MaxPixels / (rawW * rawH)));
+        }
+        scale = Math.Max(scale, 0.05);
+        var outW = Math.Max(1, (int)Math.Floor(rawW * scale));
+        var outH = Math.Max(1, (int)Math.Floor(rawH * scale));
+        if ((long)outW * outH > MaxPixels)
+        {
+            var shrink = Math.Sqrt(MaxPixels / ((double)outW * outH));
+            outW = Math.Max(1, (int)(outW * shrink));
+            outH = Math.Max(1, (int)(outH * shrink));
+        }
         var dst = new byte[outW * outH * 4];
         FillRect(dst, outW, outH, 0, 0, outW, outH, 20, 20, 20, 255);
+        var headerH = Math.Max(1, (int)Math.Round(HeaderH * scale));
         foreach (var p in pages)
         {
-            var x = (int)Math.Round(p.CanvasX);
-            var y = (int)Math.Round(p.CanvasY);
-            var w = Math.Max(1, (int)Math.Round(p.CanvasW));
-            var bodyH = Math.Max(1, (int)Math.Round(p.CanvasW * p.ResH / Math.Max(1, p.ResW)));
-            FillRect(dst, outW, outH, x, y, w, bodyH + HeaderH, 36, 36, 40, 255);
-            FillRect(dst, outW, outH, x, y, w, HeaderH, 52, 52, 60, 255);
-            DrawText(dst, outW, outH, x + 10, y + 12, Truncate(p.Name, 40), 235, 235, 240);
+            var x = (int)Math.Round(p.CanvasX * scale);
+            var y = (int)Math.Round(p.CanvasY * scale);
+            var w = Math.Max(1, (int)Math.Round(p.CanvasW * scale));
+            var bodyH = Math.Max(1, (int)Math.Round(p.CanvasW * scale * p.ResH / Math.Max(1, p.ResW)));
+            FillRect(dst, outW, outH, x, y, w, bodyH + headerH, 36, 36, 40, 255);
+            FillRect(dst, outW, outH, x, y, w, headerH, 52, 52, 60, 255);
+            if (headerH >= 14)
+            {
+                DrawText(dst, outW, outH, x + 10, y + Math.Max(2, (headerH - 7) / 2), Truncate(p.Name, 40), 235, 235, 240);
+            }
             byte[]? png = shots.GetValueOrDefault(p.Id);
             if (png is not null && png.Length > 0)
             {
@@ -74,7 +102,7 @@ public static class CanvasCapture
                 {
                     using var bmp = PngCodec.Decode(png);
                     var src = bmp.ToRgbaUnpremultiplied();
-                    BlitScaled(dst, outW, outH, x, y + HeaderH, w, bodyH, src, bmp.Width, bmp.Height);
+                    BlitScaled(dst, outW, outH, x, y + headerH, w, bodyH, src, bmp.Width, bmp.Height);
                     continue;
                 }
                 catch
@@ -82,10 +110,10 @@ public static class CanvasCapture
                     // fall through to placeholder
                 }
             }
-            FillRect(dst, outW, outH, x + 1, y + HeaderH, w - 2, bodyH - 2, 48, 48, 54, 255);
+            FillRect(dst, outW, outH, x + 1, y + headerH, w - 2, bodyH - 2, 48, 48, 54, 255);
             var msg = "NO SCREENSHOT";
             var tw = msg.Length * 6;
-            DrawText(dst, outW, outH, x + Math.Max(8, (w - tw) / 2), y + HeaderH + Math.Max(8, bodyH / 2 - 4), msg, 180, 180, 190);
+            DrawText(dst, outW, outH, x + Math.Max(8, (w - tw) / 2), y + headerH + Math.Max(8, bodyH / 2 - 4), msg, 180, 180, 190);
         }
         using var result = Bitmap.FromRgbaUnpremultiplied(dst, new PixelSize(outW, outH));
         return PngCodec.Encode(result);

@@ -16,6 +16,9 @@ public sealed class EvidenceItem
 /// <summary>扫描 screenshots / recordings / verifications 三个产物目录，合并为最新优先的时间线。</summary>
 public static class Evidence
 {
+    public const int MaxPerKind = 80;
+    public const long MaxMetadataBytes = 256 << 10;
+
     public static List<EvidenceItem> Scan(string lang) => ScanAt(Artifacts.UserArtifactRoot(), lang);
 
     public static List<EvidenceItem> ScanAt(string root, string lang)
@@ -24,12 +27,17 @@ public static class Evidence
         var screenshots = Path.Combine(root, "screenshots");
         if (Directory.Exists(screenshots))
         {
-            var dirs = Directory.GetDirectories(screenshots);
-            foreach (var dir in dirs.OrderByDescending(d => d, StringComparer.Ordinal).Take(80))
+            foreach (var dir in SafeDirectories(screenshots))
             {
                 var name = Path.GetFileName(dir);
-                var at = ParseArtifactTime(name, Directory.GetLastWriteTime(dir));
-                var count = Directory.Exists(dir) ? Directory.GetFiles(dir, "*.png").Length : 0;
+                var at = ParseArtifactTime(name, SafeLastWrite(dir));
+                var count = 0;
+                try
+                {
+                    count = Directory.GetFiles(dir, "*.png").Length;
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
                 output.Add(new EvidenceItem
                 {
                     Kind = "screenshot",
@@ -44,28 +52,32 @@ public static class Evidence
         var recordings = Path.Combine(root, "recordings");
         if (Directory.Exists(recordings))
         {
-            foreach (var dir in Directory.GetDirectories(recordings))
+            foreach (var dir in SafeDirectories(recordings))
             {
                 var name = Path.GetFileName(dir);
-                var at = Directory.GetLastWriteTime(dir);
-                var meta = "";
+                var at = SafeLastWrite(dir);
+                var meta = string.Empty;
                 var summaryPath = Path.Combine(dir, "summary.json");
-                if (File.Exists(summaryPath))
+                if (TryReadJson(summaryPath, MaxMetadataBytes, out var doc))
                 {
-                    try
+                    using (doc)
                     {
-                        using var doc = JsonDocument.Parse(File.ReadAllText(summaryPath));
-                        if (doc.RootElement.TryGetProperty("operations", out var ops))
+                        var rootEl = doc!.RootElement;
+                        if (rootEl.ValueKind == JsonValueKind.Object)
                         {
-                            meta = I18n.Tr(lang, "evidence.recMeta", ops.GetInt32());
-                        }
-                        if (doc.RootElement.TryGetProperty("endedAt", out var ended) && DateTime.TryParse(ended.GetString(), out var t))
-                        {
-                            at = t.ToLocalTime();
+                            if (rootEl.TryGetProperty("operations", out var ops) &&
+                                ops.ValueKind == JsonValueKind.Number && ops.TryGetInt32(out var opCount))
+                            {
+                                meta = I18n.Tr(lang, "evidence.recMeta", opCount);
+                            }
+                            if (TryGetString(rootEl, "endedAt", out var ended) &&
+                                DateTime.TryParse(ended, CultureInfo.InvariantCulture,
+                                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t))
+                            {
+                                at = t.ToLocalTime();
+                            }
                         }
                     }
-                    catch (JsonException) { }
-                    catch (IOException) { }
                 }
                 output.Add(new EvidenceItem
                 {
@@ -81,35 +93,37 @@ public static class Evidence
         var verifications = Path.Combine(root, "verifications");
         if (Directory.Exists(verifications))
         {
-            var dirs = Directory.GetDirectories(verifications);
-            foreach (var dir in dirs.OrderByDescending(d => d, StringComparer.Ordinal).Take(80))
+            foreach (var dir in SafeDirectories(verifications))
             {
                 var name = Path.GetFileName(dir);
-                var at = ParseArtifactTime(name, Directory.GetLastWriteTime(dir));
+                var at = ParseArtifactTime(name, SafeLastWrite(dir));
                 var path = dir;
                 var isDir = true;
-                var meta = "";
+                var meta = string.Empty;
                 var jsonPath = Path.Combine(dir, "verification.json");
-                if (File.Exists(jsonPath))
+                if (TryReadJson(jsonPath, MaxMetadataBytes, out var doc))
                 {
-                    try
+                    using (doc)
                     {
-                        using var doc = JsonDocument.Parse(File.ReadAllText(jsonPath));
-                        var rootEl = doc.RootElement;
-                        if (rootEl.TryGetProperty("endedAt", out var ended) && DateTime.TryParse(ended.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal, out var t))
+                        var rootEl = doc!.RootElement;
+                        if (rootEl.ValueKind == JsonValueKind.Object)
                         {
-                            at = t.ToLocalTime();
-                        }
-                        if (rootEl.TryGetProperty("status", out var status))
-                        {
-                            var s = status.GetString() ?? "";
-                            var label = s == "pass" ? I18n.Tr(lang, "verify.pass") : I18n.Tr(lang, "verify.fail");
-                            var pages = rootEl.TryGetProperty("pages", out var p) && p.ValueKind == JsonValueKind.Array ? p.GetArrayLength() : 0;
-                            meta = I18n.Tr(lang, "evidence.verifyMeta", label, pages);
+                            if (TryGetString(rootEl, "endedAt", out var ended) &&
+                                DateTime.TryParse(ended, CultureInfo.InvariantCulture,
+                                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var t))
+                            {
+                                at = t.ToLocalTime();
+                            }
+                            if (TryGetString(rootEl, "status", out var s))
+                            {
+                                var label = s == "pass" ? I18n.Tr(lang, "verify.pass") : I18n.Tr(lang, "verify.fail");
+                                var pages = rootEl.TryGetProperty("pages", out var p) && p.ValueKind == JsonValueKind.Array
+                                    ? p.GetArrayLength()
+                                    : 0;
+                                meta = I18n.Tr(lang, "evidence.verifyMeta", label, pages);
+                            }
                         }
                     }
-                    catch (JsonException) { }
-                    catch (IOException) { }
                 }
                 var html = Path.Combine(dir, "report.html");
                 if (File.Exists(html))
@@ -128,7 +142,72 @@ public static class Evidence
                 });
             }
         }
-        return output.OrderByDescending(i => i.At).Take(80).ToList();
+        return output.OrderByDescending(i => i.At).Take(MaxPerKind).ToList();
+    }
+
+    private static List<string> SafeDirectories(string root)
+    {
+        try
+        {
+            return Directory.GetDirectories(root)
+                .OrderByDescending(d => d, StringComparer.Ordinal)
+                .Take(MaxPerKind)
+                .ToList();
+        }
+        catch (IOException)
+        {
+            return [];
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return [];
+        }
+    }
+
+    private static DateTime SafeLastWrite(string dir)
+    {
+        try
+        {
+            return Directory.GetLastWriteTime(dir);
+        }
+        catch (IOException)
+        {
+            return DateTime.MinValue;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return DateTime.MinValue;
+        }
+    }
+
+    private static bool TryReadJson(string path, long maxBytes, out JsonDocument? doc)
+    {
+        doc = null;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length > maxBytes)
+            {
+                return false;
+            }
+            doc = JsonDocument.Parse(File.ReadAllText(path));
+            return true;
+        }
+        catch (IOException) { return false; }
+        catch (UnauthorizedAccessException) { return false; }
+        catch (JsonException) { return false; }
+        catch (NotSupportedException) { return false; }
+    }
+
+    private static bool TryGetString(JsonElement obj, string name, out string value)
+    {
+        value = string.Empty;
+        if (obj.TryGetProperty(name, out var prop) && prop.ValueKind == JsonValueKind.String)
+        {
+            value = prop.GetString() ?? string.Empty;
+            return true;
+        }
+        return false;
     }
 
     private static DateTime ParseArtifactTime(string name, DateTime fallback)

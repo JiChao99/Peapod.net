@@ -22,6 +22,9 @@ public static class Replay
 {
     /// <summary>读取 script.jsonl 的上限（约数万次操作）。</summary>
     public const long MaxScriptBytes = 10 << 20;
+    /// <summary>单份脚本允许的最大操作条数与单行字节上限。</summary>
+    public const int MaxOperations = 20_000;
+    public const int MaxLineBytes = 64 << 10;
 
     /// <summary>回放步长：让导航与渲染有时间落地；0 表示尽可能快。</summary>
     public static readonly TimeSpan DefaultDelay = TimeSpan.FromMilliseconds(500);
@@ -47,6 +50,10 @@ public static class Replay
             ms.Write(buffer, 0, read);
         }
         var text = System.Text.Encoding.UTF8.GetString(ms.ToArray());
+        if (text.Length > 0 && text[0] == '\uFEFF')
+        {
+            text = text[1..];
+        }
         var ops = new List<Operation>();
         var lines = text.Split('\n');
         for (var i = 0; i < lines.Length; i++)
@@ -55,6 +62,14 @@ public static class Replay
             if (line.Length == 0)
             {
                 continue;
+            }
+            if (System.Text.Encoding.UTF8.GetByteCount(line) > MaxLineBytes)
+            {
+                throw new InvalidDataException($"script line {i + 1} exceeds {MaxLineBytes} bytes");
+            }
+            if (ops.Count >= MaxOperations)
+            {
+                throw new InvalidDataException($"script exceeds {MaxOperations} operations");
             }
             ScriptLine? sl;
             try

@@ -231,8 +231,9 @@ public sealed partial class PeapodEngine
         {
             if (_taskId != taskId || (_status != "running" && _status != "starting"))
             {
-                // 任务在建目录期间已经停了。
+                // 任务在建目录期间已经停了：让记录器收尾并释放文件/CTS 资源。
                 rec.Stop();
+                _ = rec.RunAsync();
                 return;
             }
             _rec = rec;
@@ -478,6 +479,7 @@ public sealed partial class PeapodEngine
                 _notice = I18n.Tr(lang, rp.Failed == 1 ? "notice.replayFailedOne" : "notice.replayFailedMany", rp.Failed);
             }
         }
+        rp.Quit.Dispose();
         PushState();
     }
 

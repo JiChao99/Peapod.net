@@ -124,7 +124,10 @@ public sealed partial class PeapodEngine
         }
     }
 
-    public List<RecentTask> RecentTasks() => RecentTaskStore.Load();
+    /// <summary>测试可覆盖最近任务存储目录；默认使用用户 Pictures/Peapod。</summary>
+    internal string? RecentTaskRoot { get; set; }
+
+    public List<RecentTask> RecentTasks() => RecentTaskStore.Load(RecentTaskRoot);
 
     public void RememberRecentTask()
     {
@@ -134,31 +137,90 @@ public sealed partial class PeapodEngine
             var title = profile.Pages.Count > 0
                 ? (string.IsNullOrWhiteSpace(profile.Pages[0].Name) ? DefaultPageName(profile.Pages[0].Url) : profile.Pages[0].Name.Trim())
                 : string.Empty;
-            var task = new RecentTask
+            StoreRecentTask(RecentTaskRoot, new RecentTask
             {
                 Title = title,
                 SavedAt = DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture),
                 Profile = profile,
-            };
-            var existing = RecentTaskStore.Load();
-            var next = new List<RecentTask> { task };
-            foreach (var old in existing)
-            {
-                if (next.Count >= RecentTaskStore.MaxTasks)
-                {
-                    break;
-                }
-                if (RecentKey(old) != RecentKey(task))
-                {
-                    next.Add(old);
-                }
-            }
-            RecentTaskStore.Save(next);
+            });
         }
         catch
         {
             // 最近任务持久化失败不影响启动。
         }
+    }
+
+    /// <summary>MCP 启动的任务也写入最近任务（按解析后的请求而不是当前表单）。</summary>
+    public void RememberRecentTaskFromRequest(StartRequest req)
+    {
+        try
+        {
+            if (req.Pages.Count is < 1 or > 10)
+            {
+                return;
+            }
+            var pages = new List<ProfilePage>(req.Pages.Count);
+            foreach (var p in req.Pages)
+            {
+                pages.Add(new ProfilePage
+                {
+                    Name = p.Name,
+                    Url = p.Url,
+                    ResW = p.ResW,
+                    ResH = p.ResH,
+                });
+            }
+            var first = req.Pages[0];
+            var title = string.IsNullOrWhiteSpace(first.Name) ? DefaultPageName(first.Url) : first.Name.Trim();
+            var defaultUa = UserAgents.ForMode(req.ViewMode);
+            var isCustomUa = !string.IsNullOrEmpty(req.UserAgent) &&
+                             !string.Equals(req.UserAgent, defaultUa, StringComparison.Ordinal);
+            var delay = req.SyncDelayMs.ToString(CultureInfo.InvariantCulture);
+            if (!SyncDelayOptions.Contains(delay))
+            {
+                delay = "100";
+            }
+            StoreRecentTask(RecentTaskRoot, new RecentTask
+            {
+                Title = title,
+                SavedAt = DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture),
+                Profile = new ProfileData
+                {
+                    Template = string.Empty,
+                    ViewMode = req.ViewMode,
+                    UaPreset = isCustomUa ? UserAgents.Custom : UserAgents.Default,
+                    UaCustom = isCustomUa ? req.UserAgent : string.Empty,
+                    ShareStorage = req.ShareStorage,
+                    PrimaryOnly = req.PrimaryOnly,
+                    Record = req.Record,
+                    Diagnostics = req.Diagnostics,
+                    SyncDelay = delay,
+                    Pages = pages,
+                },
+            });
+        }
+        catch
+        {
+            // 最近任务持久化失败不影响启动。
+        }
+    }
+
+    private static void StoreRecentTask(string? root, RecentTask task)
+    {
+        var existing = RecentTaskStore.Load(root);
+        var next = new List<RecentTask> { task };
+        foreach (var old in existing)
+        {
+            if (next.Count >= RecentTaskStore.MaxTasks)
+            {
+                break;
+            }
+            if (RecentKey(old) != RecentKey(task))
+            {
+                next.Add(old);
+            }
+        }
+        RecentTaskStore.Save(next, root);
     }
 
     private static string RecentKey(RecentTask task)

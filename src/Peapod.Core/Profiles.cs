@@ -39,19 +39,45 @@ public sealed class ProfileData
 public static class ProfileStore
 {
     public const int MaxBytes = 1 << 20;
+    public const int MaxNameLength = 80;
 
     public static string Root(string? root = null) => root ?? Artifacts.ProfilesRoot();
 
-    public static string PathFor(string name, string? root = null) =>
-        Path.Combine(Root(root), Artifacts.SanitizeFileName(name.Trim()) + ".json");
-
-    public static void Save(string name, ProfileData data, string? root = null)
+    /// <summary>校验并返回方案名；拒绝空名、过长、控制字符、路径分隔符与 Windows 保留设备名。</summary>
+    public static string ValidateName(string? raw)
     {
-        name = name.Trim();
+        var name = (raw ?? string.Empty).Trim();
         if (name.Length == 0)
         {
             throw new ArgumentException("profile name is empty");
         }
+        if (name.Length > MaxNameLength)
+        {
+            throw new ArgumentException("profile name is too long");
+        }
+        if (name.EndsWith('.', StringComparison.Ordinal))
+        {
+            throw new ArgumentException("profile name must not end with a dot");
+        }
+        foreach (var ch in name)
+        {
+            if (char.IsControl(ch) || ch is '\\' or '/' or ':' or '*' or '?' or '"' or '<' or '>' or '|')
+            {
+                throw new ArgumentException("profile name contains invalid characters");
+            }
+        }
+        if (Artifacts.IsReservedDeviceName(name))
+        {
+            throw new ArgumentException("profile name is reserved");
+        }
+        return name;
+    }
+
+    public static string PathFor(string name, string? root = null) =>
+        Path.Combine(Root(root), Artifacts.SanitizeFileName(ValidateName(name)) + ".json");
+
+    public static void Save(string name, ProfileData data, string? root = null)
+    {
         var dir = Root(root);
         Directory.CreateDirectory(dir);
         var path = PathFor(name, root);
@@ -81,8 +107,15 @@ public static class ProfileStore
             throw new InvalidDataException("profile is too large");
         }
         var json = File.ReadAllText(path);
-        return JsonSerializer.Deserialize<ProfileData>(json, Json.Options)
-            ?? throw new InvalidDataException("invalid profile");
+        try
+        {
+            return JsonSerializer.Deserialize<ProfileData>(json, Json.Options)
+                ?? throw new InvalidDataException("invalid profile");
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("invalid profile", ex);
+        }
     }
 
     public static List<string> List(string? root = null)
@@ -93,9 +126,24 @@ public static class ProfileStore
             return [];
         }
         var names = new List<string>();
-        foreach (var file in Directory.GetFiles(dir, "*.json"))
+        try
         {
-            names.Add(Path.GetFileNameWithoutExtension(file));
+            foreach (var file in Directory.GetFiles(dir, "*.json"))
+            {
+                var name = Path.GetFileNameWithoutExtension(file);
+                if (name.Length > 0 && name[0] != '.')
+                {
+                    names.Add(name);
+                }
+            }
+        }
+        catch (IOException)
+        {
+            return [];
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return [];
         }
         names.Sort(StringComparer.Ordinal);
         return names;
@@ -103,12 +151,27 @@ public static class ProfileStore
 
     public static bool Delete(string name, string? root = null)
     {
-        var path = PathFor(name, root);
-        if (!File.Exists(path))
+        try
+        {
+            var path = PathFor(name, root);
+            if (!File.Exists(path))
+            {
+                return false;
+            }
+            File.Delete(path);
+            return true;
+        }
+        catch (ArgumentException)
         {
             return false;
         }
-        File.Delete(path);
-        return true;
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return false;
+        }
     }
 }

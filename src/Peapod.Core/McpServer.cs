@@ -47,7 +47,7 @@ public sealed class McpServer : IDisposable
         _loop = Task.CompletedTask;
     }
 
-    private McpServer(PeapodEngine engine, string url, string token)
+    internal McpServer(PeapodEngine engine, string url, string token)
     {
         _engine = engine;
         Url = url;

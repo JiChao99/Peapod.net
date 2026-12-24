@@ -67,6 +67,7 @@
 | [docs/UPDATE-0.2.26.md](docs/UPDATE-0.2.26.md) | AwAUI 0.2.19–0.2.26 更新摘要、Peapod 接入项与验证记录 |
 | [docs/GO-ALIGNMENT.md](docs/GO-ALIGNMENT.md) | 对齐 Go 版的功能清单、验证与剩余差距（含 v0.20.1 同步） |
 | [docs/SKILL.md](docs/SKILL.md) | 内置 agent skill（`Peapod skill` 直接输出，`--install` 安装） |
+| [docs/OPTIMIZATIONS.md](docs/OPTIMIZATIONS.md) | 20 项安全/健壮性/体验优化清单与验证 |
 | [docs/UPDATE-0.2.18.md](docs/UPDATE-0.2.18.md) | AwAUI 0.2.18 NuGet 迁移、手写组件胶水与 UI 刷新记录 |
 | [docs/PACKAGING-WINDOWS.md](docs/PACKAGING-WINDOWS.md) | Windows 裁剪/单文件发布体积实测与 AOT 说明 |
 | [docs/BLOCKERS.md](docs/BLOCKERS.md) | 平台环境、线程模型与已知踩坑记录 |
@@ -111,6 +112,8 @@ Peapod.net/
 dotnet build src/Peapod.App
 dotnet test  tests/Peapod.Core.Tests
 ```
+
+仓库已配置 GitHub Actions CI（`.github/workflows/ci.yml`），在 Windows runner 上执行同样的构建与测试。
 
 Windows 也可以直接双击 / 执行 `run.cmd`（默认使用 `%USERPROFILE%\.dotnet`）。
 

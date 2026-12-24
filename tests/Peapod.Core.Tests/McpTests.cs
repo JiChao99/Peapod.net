@@ -149,6 +149,42 @@ public class McpTests
         Assert.Equal("Page 2", req.Pages[1].Name);
     }
 
+    [Theory]
+    [InlineData("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"peapod_navigate","arguments":{"url":42}}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"peapod_set_sync","arguments":{"pageId":"p2","on":"yes"}}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"peapod_screenshot","arguments":{"timeoutMs":"fast"}}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"peapod_replay","arguments":{"scriptPath":"x.jsonl","delayMs":true}}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"peapod_verify","arguments":{"checks":{"kind":"text"}}}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"peapod_start","arguments":{"pages":[{"url":123}]}}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"peapod_start","arguments":{"pages":[{"url":"https://a.com","resW":"wide"}]}}}""")]
+    [InlineData("""{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"peapod_diagnostics","arguments":{"pageId":9}}}""")]
+    public async Task Tools_RejectWrongArgumentTypesWithoutInternalErrors(string request)
+    {
+        var engine = new PeapodEngine();
+        using var server = NewServer(engine);
+        var body = await server.DispatchAsync(request);
+        var msg = JsonNode.Parse(body!)!;
+        Assert.Null(msg["error"]);
+        Assert.True(msg["result"]!["isError"]!.GetValue<bool>(), body);
+        var text = msg["result"]!["content"]![0]!["text"]!.GetValue<string>();
+        Assert.True(text.Contains("must be", StringComparison.OrdinalIgnoreCase) ||
+                    text.Contains("required", StringComparison.OrdinalIgnoreCase), text);
+    }
+
+    [Fact]
+    public void ResolveStartRequest_RejectsNonFiniteOrWrongSyncDelay()
+    {
+        var engine = new PeapodEngine();
+        var bad = JsonNode.Parse("""{"pages":[{"url":"https://a.com"}],"syncDelayMs":"slow"}""")!.AsObject();
+        var (req, err) = McpTools.ResolveStartRequest(engine, bad);
+        Assert.Null(req);
+        Assert.Contains("number", err);
+        var good = JsonNode.Parse("""{"pages":[{"url":"https://a.com"}],"syncDelayMs":250}""")!.AsObject();
+        (req, err) = McpTools.ResolveStartRequest(engine, good);
+        Assert.Null(err);
+        Assert.Equal(250, req!.SyncDelayMs);
+    }
+
     [Fact]
     public void CaptureTimeoutFromMs_ClampsToSupportedRange()
     {

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+// (JSON parsing helpers keep tool arguments strictly typed.)
 
 namespace Peapod.Core;
 
@@ -134,6 +135,7 @@ public static class McpTools
                 {
                     return Error(launchErr);
                 }
+                engine.RememberRecentTaskFromRequest(req!);
                 var warnings = engine.WarningsForUrls(req!.Pages.Select(p => p.Url));
                 return Text(JsonSerializer.Serialize(new Dictionary<string, object>
                 {
@@ -150,8 +152,17 @@ public static class McpTools
 
             case "peapod_navigate":
             {
-                var url = args["url"]?.GetValue<string>() ?? string.Empty;
-                var err = engine.NavigatePage(PageId(args), url);
+                if (!ReadString(args, "url", out var url, out var argErr) ||
+                    !ReadString(args, "pageId", out var pageId, out argErr))
+                {
+                    return Error(argErr!);
+                }
+                if (url.Trim().Length == 0)
+                {
+                    return Error("url is required");
+                }
+                url = url.Trim();
+                var err = engine.NavigatePage(pageId, url);
                 if (err is not null)
                 {
                     return Error(err);
@@ -166,7 +177,10 @@ public static class McpTools
 
             case "peapod_reload":
             {
-                var id = PageId(args);
+                if (!ReadString(args, "pageId", out var id, out var argErr))
+                {
+                    return Error(argErr!);
+                }
                 var snapshot = engine.Snapshot();
                 if (id.Length == 0)
                 {
@@ -182,8 +196,11 @@ public static class McpTools
 
             case "peapod_set_sync":
             {
-                var id = args["pageId"]?.GetValue<string>() ?? string.Empty;
-                var on = args["on"]?.GetValue<bool>() ?? false;
+                if (!ReadString(args, "pageId", out var id, out var argErr) ||
+                    !ReadBool(args, "on", out var on, out argErr))
+                {
+                    return Error(argErr!);
+                }
                 var err = engine.SetSync(id, on);
                 return err is null ? Text("{\"ok\":\"true\"}") : Error(err);
             }
@@ -211,12 +228,16 @@ public static class McpTools
 
             case "peapod_replay":
             {
-                var path = args["scriptPath"]?.GetValue<string>()?.Trim() ?? string.Empty;
+                if (!ReadString(args, "scriptPath", out var path, out var argErr) ||
+                    !ReadNumber(args, "delayMs", out var delayMs, out argErr))
+                {
+                    return Error(argErr!);
+                }
+                path = path.Trim();
                 if (path.Length == 0)
                 {
                     return Error("scriptPath is required");
                 }
-                double? delayMs = args["delayMs"]?.GetValue<double>();
                 var (steps, err) = engine.StartReplay(path, Replay.DelayFromMs(delayMs));
                 return err is null
                     ? Text(JsonSerializer.Serialize(new Dictionary<string, object>
@@ -229,9 +250,13 @@ public static class McpTools
 
             case "peapod_screenshot":
             {
-                var timeoutMs = args["timeoutMs"]?.GetValue<double>() ?? 0;
-                var timeout = CaptureTimeoutFromMs(timeoutMs);
-                var (pageName, png, error) = await engine.CapturePNGAsync(PageId(args), timeout).ConfigureAwait(false);
+                if (!ReadString(args, "pageId", out var pageId, out var argErr) ||
+                    !ReadNumber(args, "timeoutMs", out var timeoutMs, out argErr))
+                {
+                    return Error(argErr!);
+                }
+                var timeout = CaptureTimeoutFromMs(timeoutMs ?? 0);
+                var (pageName, png, error) = await engine.CapturePNGAsync(pageId, timeout).ConfigureAwait(false);
                 if (png is null)
                 {
                     return Error(error ?? "capture failed");
@@ -241,15 +266,24 @@ public static class McpTools
 
             case "peapod_verify":
             {
+                if (args.TryGetPropertyValue("checks", out var checksNode) &&
+                    checksNode is not null && checksNode is not JsonArray)
+                {
+                    return Error("checks must be an array");
+                }
+                if (!ReadNumber(args, "timeoutMs", out var verifyTimeout, out var argErr))
+                {
+                    return Error(argErr!);
+                }
                 VerificationRequest? vreq;
                 try
                 {
                     vreq = new VerificationRequest
                     {
-                        Checks = args["checks"] is JsonArray arr
+                        Checks = checksNode is JsonArray arr
                             ? JsonSerializer.Deserialize<List<VerificationCheck>>(arr.ToJsonString(), Json.Options) ?? []
                             : [],
-                        TimeoutMs = args["timeoutMs"]?.GetValue<double>() ?? 0,
+                        TimeoutMs = verifyTimeout ?? 0,
                     };
                 }
                 catch (JsonException ex)
@@ -266,9 +300,13 @@ public static class McpTools
 
             case "peapod_diagnostics":
             {
+                if (!ReadString(args, "pageId", out var pageId, out var argErr))
+                {
+                    return Error(argErr!);
+                }
                 try
                 {
-                    var map = await engine.PageDiagnosticsAsync(PageId(args)).ConfigureAwait(false);
+                    var map = await engine.PageDiagnosticsAsync(pageId).ConfigureAwait(false);
                     return Text(JsonSerializer.Serialize(map, Json.Options));
                 }
                 catch (KeyNotFoundException ex)
@@ -282,7 +320,59 @@ public static class McpTools
         }
     }
 
-    private static string PageId(JsonObject args) => args["pageId"]?.GetValue<string>() ?? string.Empty;
+    private static bool ReadString(JsonObject obj, string key, out string value, out string? error)
+    {
+        value = string.Empty;
+        error = null;
+        if (!obj.TryGetPropertyValue(key, out var node) || node is null)
+        {
+            return true;
+        }
+        if (node.GetValueKind() == JsonValueKind.String && node is JsonValue jv && jv.TryGetValue<string>(out var s))
+        {
+            value = s;
+            return true;
+        }
+        error = $"\"{key}\" must be a string";
+        return false;
+    }
+
+    private static bool ReadBool(JsonObject obj, string key, out bool value, out string? error)
+    {
+        value = false;
+        error = null;
+        if (!obj.TryGetPropertyValue(key, out var node) || node is null)
+        {
+            return true;
+        }
+        if (node.GetValueKind() is JsonValueKind.True or JsonValueKind.False &&
+            node is JsonValue jv && jv.TryGetValue<bool>(out var b))
+        {
+            value = b;
+            return true;
+        }
+        error = $"\"{key}\" must be a boolean";
+        return false;
+    }
+
+    private static bool ReadNumber(JsonObject obj, string key, out double? value, out string? error)
+    {
+        value = null;
+        error = null;
+        if (!obj.TryGetPropertyValue(key, out var node) || node is null)
+        {
+            return true;
+        }
+        if (node.GetValueKind() == JsonValueKind.Number &&
+            node is JsonValue jv && jv.TryGetValue<double>(out var d) &&
+            !double.IsNaN(d) && !double.IsInfinity(d))
+        {
+            value = d;
+            return true;
+        }
+        error = $"\"{key}\" must be a finite number";
+        return false;
+    }
 
     private static McpToolResult Text(string text) => new(text);
 
@@ -299,24 +389,48 @@ public static class McpTools
     public static (StartRequest? Req, string? Error) ResolveStartRequest(PeapodEngine app, JsonObject args)
     {
         var lang = app.CurrentLang;
-        var pagesNode = args["pages"] as JsonArray;
+        if (args.TryGetPropertyValue("pages", out var pagesValue) && pagesValue is not null &&
+            pagesValue is not JsonArray)
+        {
+            return (null, "pages must be an array");
+        }
+        var pagesNode = pagesValue as JsonArray;
         if (pagesNode is null || pagesNode.Count < 1 || pagesNode.Count > 10)
         {
             return (null, I18n.Tr(lang, "err.pageCount"));
         }
-        var template = args["template"]?.GetValue<string>()?.Trim() ?? string.Empty;
+        if (!ReadString(args, "template", out var templateRaw, out var argErr) ||
+            !ReadString(args, "viewMode", out var viewModeRaw, out argErr) ||
+            !ReadString(args, "userAgent", out var uaRaw, out argErr) ||
+            !ReadBool(args, "shareStorage", out var shareStorage, out argErr) ||
+            !ReadBool(args, "diagnostics", out var diagnostics, out argErr) ||
+            !ReadBool(args, "record", out var record, out argErr) ||
+            !ReadBool(args, "primaryOnly", out var primaryOnly, out argErr) ||
+            !ReadNumber(args, "syncDelayMs", out var syncDelayRaw, out argErr))
+        {
+            return (null, argErr);
+        }
+        var template = templateRaw.Trim();
+        if (pagesNode[0] is not JsonObject firstPage)
+        {
+            return (null, "pages[0] must be an object");
+        }
         var primaryUrl = string.Empty;
         if (template.Length == 0)
         {
-            primaryUrl = pagesNode[0]?["url"]?.GetValue<string>()?.Trim() ?? string.Empty;
+            if (!ReadString(firstPage, "url", out var firstUrl, out argErr))
+            {
+                return (null, "pages[0]: " + argErr);
+            }
+            primaryUrl = firstUrl.Trim();
             var err = Urls.Validate(primaryUrl, lang);
             if (err is not null)
             {
                 return (null, I18n.Tr(lang, "err.primaryURL", err));
             }
         }
-        var mode = args["viewMode"]?.GetValue<string>() is { } vm && vm is "mobile" or "free" ? vm : "desktop";
-        var ua = args["userAgent"]?.GetValue<string>()?.Trim() ?? string.Empty;
+        var mode = viewModeRaw is "mobile" or "free" ? viewModeRaw : "desktop";
+        var ua = uaRaw.Trim();
         if (ua.Length == 0)
         {
             ua = UserAgents.ForMode(mode);
@@ -326,13 +440,26 @@ public static class McpTools
         var pages = new List<ResolvedPage>(pagesNode.Count);
         for (var i = 0; i < pagesNode.Count; i++)
         {
-            var p = pagesNode[i] as JsonObject ?? new JsonObject();
-            var name = p["name"]?.GetValue<string>()?.Trim() ?? string.Empty;
+            if (pagesNode[i] is not JsonObject p)
+            {
+                return (null, $"pages[{i}] must be an object");
+            }
+            if (!ReadString(p, "name", out var nameRaw, out argErr) ||
+                !ReadString(p, "url", out var urlRaw, out argErr) ||
+                !ReadString(p, "vars", out var varsText, out argErr) ||
+                !ReadString(p, "path", out var pathRaw, out argErr) ||
+                !ReadString(p, "injectJS", out var injectJS, out argErr) ||
+                !ReadNumber(p, "resW", out var resW, out argErr) ||
+                !ReadNumber(p, "resH", out var resH, out argErr))
+            {
+                return (null, $"pages[{i}]: {argErr}");
+            }
+            var name = nameRaw.Trim();
             var displayName = name.Length > 0 ? name : (i == 0 ? "Primary" : "Page " + (i + 1).ToString(CultureInfo.InvariantCulture));
             string raw, bas;
             if (template.Length == 0)
             {
-                raw = p["url"]?.GetValue<string>()?.Trim() ?? string.Empty;
+                raw = urlRaw.Trim();
                 if (i > 0 && raw.Length == 0)
                 {
                     raw = primaryUrl;
@@ -346,7 +473,6 @@ public static class McpTools
             }
             else
             {
-                var varsText = p["vars"]?.GetValue<string>() ?? string.Empty;
                 var (vars, bad) = Core.Template.ParseVars(varsText);
                 if (bad.Length > 0)
                 {
@@ -368,7 +494,7 @@ public static class McpTools
                     return (null, I18n.Tr(lang, "err.templateBase", displayName));
                 }
                 bas = clean;
-                var path = p["path"]?.GetValue<string>()?.Trim() ?? string.Empty;
+                var path = pathRaw.Trim();
                 if (path.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
                     path.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 {
@@ -388,48 +514,24 @@ public static class McpTools
                     return (null, I18n.Tr(lang, "err.pageURL", displayName, err));
                 }
             }
-            var resW = p["resW"]?.GetValue<double>() ?? 0;
-            var resH = p["resH"]?.GetValue<double>() ?? 0;
-            var injectJS = p["injectJS"]?.GetValue<string>() ?? string.Empty;
             if (System.Text.Encoding.UTF8.GetByteCount(injectJS) > PeapodEngine.MaxInjectJSBytes)
             {
                 return (null, I18n.Tr(lang, "err.injectTooLong", PeapodEngine.MaxInjectJSBytes));
             }
             pages.Add(new ResolvedPage(displayName, raw, bas,
-                PeapodEngine.ClampRes(resW, defW), PeapodEngine.ClampRes(resH, defH), injectJS));
+                PeapodEngine.ClampRes(resW ?? 0, defW), PeapodEngine.ClampRes(resH ?? 0, defH), injectJS));
         }
         var req = new StartRequest
         {
             Pages = pages,
-            ShareStorage = args["shareStorage"]?.GetValue<bool>() ?? false,
+            ShareStorage = shareStorage,
             ViewMode = mode,
             UserAgent = ua,
-            Diagnostics = args["diagnostics"]?.GetValue<bool>() ?? false,
-            Record = args["record"]?.GetValue<bool>() ?? false,
-            PrimaryOnly = args["primaryOnly"]?.GetValue<bool>() ?? false,
-            SyncDelayMs = ParseSyncDelayMs(args["syncDelayMs"]),
+            Diagnostics = diagnostics,
+            Record = record,
+            PrimaryOnly = primaryOnly,
+            SyncDelayMs = syncDelayRaw is { } delay ? (int)Math.Clamp(delay, 0, 2000) : 100,
         };
         return (req, null);
-    }
-
-    private static int ParseSyncDelayMs(JsonNode? node)
-    {
-        if (node is null)
-        {
-            return 100;
-        }
-        try
-        {
-            var ms = node.GetValue<double>();
-            if (double.IsNaN(ms) || double.IsInfinity(ms))
-            {
-                return 100;
-            }
-            return (int)Math.Clamp(ms, 0, 2000);
-        }
-        catch
-        {
-            return 100;
-        }
     }
 }
