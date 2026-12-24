@@ -124,7 +124,10 @@ public sealed partial class PeapodEngine
         }
     }
 
-    public List<RecentTask> RecentTasks() => RecentTaskStore.Load();
+    /// <summary>测试可覆盖最近任务存储目录；默认使用用户 Pictures/Peapod。</summary>
+    internal string? RecentTaskRoot { get; set; }
+
+    public List<RecentTask> RecentTasks() => RecentTaskStore.Load(RecentTaskRoot);
 
     public void RememberRecentTask()
     {
@@ -134,7 +137,7 @@ public sealed partial class PeapodEngine
             var title = profile.Pages.Count > 0
                 ? (string.IsNullOrWhiteSpace(profile.Pages[0].Name) ? DefaultPageName(profile.Pages[0].Url) : profile.Pages[0].Name.Trim())
                 : string.Empty;
-            StoreRecentTask(new RecentTask
+            StoreRecentTask(RecentTaskRoot, new RecentTask
             {
                 Title = title,
                 SavedAt = DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture),
@@ -177,7 +180,7 @@ public sealed partial class PeapodEngine
             {
                 delay = "100";
             }
-            StoreRecentTask(new RecentTask
+            StoreRecentTask(RecentTaskRoot, new RecentTask
             {
                 Title = title,
                 SavedAt = DateTime.Now.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture),
@@ -202,9 +205,9 @@ public sealed partial class PeapodEngine
         }
     }
 
-    private static void StoreRecentTask(RecentTask task)
+    private static void StoreRecentTask(string? root, RecentTask task)
     {
-        var existing = RecentTaskStore.Load();
+        var existing = RecentTaskStore.Load(root);
         var next = new List<RecentTask> { task };
         foreach (var old in existing)
         {
@@ -217,7 +220,7 @@ public sealed partial class PeapodEngine
                 next.Add(old);
             }
         }
-        RecentTaskStore.Save(next);
+        RecentTaskStore.Save(next, root);
     }
 
     private static string RecentKey(RecentTask task)

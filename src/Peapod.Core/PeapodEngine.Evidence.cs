@@ -478,6 +478,7 @@ public sealed partial class PeapodEngine
                 _notice = I18n.Tr(lang, rp.Failed == 1 ? "notice.replayFailedOne" : "notice.replayFailedMany", rp.Failed);
             }
         }
+        rp.Quit.Dispose();
         PushState();
     }
 

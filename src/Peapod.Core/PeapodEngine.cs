@@ -952,11 +952,10 @@ public sealed partial class PeapodEngine
             }
         }
         string sharedDir;
-        ReplayRun? replay;
+        CancellationTokenSource? startCts;
         lock (_mu)
         {
             StopRecordingLocked();
-            replay = _replay;
             if (_replay is { Active: true })
             {
                 _replay.Quit.Cancel();
@@ -966,6 +965,7 @@ public sealed partial class PeapodEngine
             _order.Clear();
             _activeId = string.Empty;
             _primaryId = string.Empty;
+            startCts = _startCts;
             _startCts = null;
             _taskViewMode = string.Empty;
             _lastRequest = null;
@@ -986,7 +986,7 @@ public sealed partial class PeapodEngine
         {
             await Task.Run(() => TryDeleteDirectory(sharedDir)).ConfigureAwait(false);
         }
-        replay?.Quit.Dispose();
+        startCts?.Dispose();
         PushState();
     }
 

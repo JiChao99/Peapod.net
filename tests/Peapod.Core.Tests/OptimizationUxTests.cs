@@ -75,6 +75,49 @@ public class OptimizationUxTests
     }
 
     [Fact]
+    public void CanvasLayout_ClampsExtremeCoordinatesAndWidths()
+    {
+        var app = new PeapodEngine();
+        var page = new PageRecord { Id = "p1", Name = "One", ResW = 1280, ResH = 800 };
+        app._pages["p1"] = page;
+        app._order.Add("p1");
+        app.Configs[0].CanvasX = 0;
+        app.Configs[0].CanvasY = 0;
+        app.Configs[0].CanvasW = 400;
+        app.SetCanvasLayout("p1", 1e12, -50, 1e12);
+        Assert.Equal(PeapodEngine.CanvasMaxCoord, page.CanvasX);
+        Assert.Equal(0, page.CanvasY);
+        Assert.Equal(PeapodEngine.CanvasMaxWidth, page.CanvasW);
+        Assert.Equal(PeapodEngine.CanvasMaxCoord, app.Configs[0].CanvasX);
+    }
+
+    [Fact]
+    public void McpStartRequest_RecordsRecentTaskFromResolvedRequest()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "peapod-recent-mcp-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var app = new PeapodEngine { RecentTaskRoot = root };
+            var args = System.Text.Json.Nodes.JsonNode.Parse(
+                """{"pages":[{"url":"https://a.com/","name":"Prod"},{"url":"https://b.com/","name":"Staging"}],"viewMode":"mobile","record":true}""")!.AsObject();
+            var (req, err) = McpTools.ResolveStartRequest(app, args);
+            Assert.Null(err);
+            app.RememberRecentTaskFromRequest(req!);
+            var recents = RecentTaskStore.Load(root);
+            Assert.Single(recents);
+            Assert.Equal("Prod", recents[0].Title);
+            Assert.Equal("mobile", recents[0].Profile.ViewMode);
+            Assert.True(recents[0].Profile.Record);
+            Assert.Equal(2, recents[0].Profile.Pages.Count);
+            Assert.Equal("https://a.com/", recents[0].Profile.Pages[0].Url);
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void RecordingView_SafeArtifactPathRejectsTraversal()
     {
         var root = Path.Combine(Path.GetTempPath(), "peapod-rec-safe");

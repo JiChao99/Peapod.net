@@ -224,6 +224,7 @@ public sealed partial class PeapodEngine
     public const double CanvasMinWidth = 240;
     public const double CanvasMaxWidth = 1280;
     public const double CanvasHeaderHeight = 40;
+    public const double CanvasMaxCoord = 20_000;
 
     private static List<(double X, double Y, double W)> CanvasDefaultLayouts(StartRequest req)
     {
@@ -256,8 +257,8 @@ public sealed partial class PeapodEngine
             {
                 return;
             }
-            p.CanvasX = Math.Max(0, x);
-            p.CanvasY = Math.Max(0, y);
+            p.CanvasX = Math.Clamp(x, 0, CanvasMaxCoord);
+            p.CanvasY = Math.Clamp(y, 0, CanvasMaxCoord);
             p.CanvasW = Math.Clamp(w, CanvasMinWidth, CanvasMaxWidth);
             var idx = _order.IndexOf(pageId);
             if (idx >= 0 && idx < Configs.Count)
@@ -288,8 +289,8 @@ public sealed partial class PeapodEngine
             scale = Math.Clamp(scale, 0.2, 1.0);
             foreach (var p in pages)
             {
-                p.CanvasX = (p.CanvasX - minX) * scale + CanvasMargin;
-                p.CanvasY = (p.CanvasY - minY) * scale + CanvasMargin;
+                p.CanvasX = Math.Clamp((p.CanvasX - minX) * scale + CanvasMargin, 0, CanvasMaxCoord);
+                p.CanvasY = Math.Clamp((p.CanvasY - minY) * scale + CanvasMargin, 0, CanvasMaxCoord);
                 p.CanvasW = Math.Clamp(p.CanvasW * scale, CanvasMinWidth, CanvasMaxWidth);
                 var idx = _order.IndexOf(p.Id);
                 if (idx >= 0 && idx < Configs.Count)

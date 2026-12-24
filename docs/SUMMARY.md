@@ -16,7 +16,7 @@
 | 维度 | 状态 |
 | --- | --- |
 | 构建 | ✅ `dotnet build src/Peapod.App` 0 warning / 0 error |
-| 单测 | ✅ Core 203/203 |
+| 单测 | ✅ Core 226/226（含新增 MCP HTTP 集成测试） |
 | Windows 桌面 | ✅ 核心链路实测：双页渲染、导航跟随、操作同步、共享存储、MCP、诊断、主题；0.2.26 升级后复测启动与原生快照 |
 | Linux 桌面 | ⚠️ 旧构建验证过，当前版本未复测 |
 | macOS 桌面 | ❌ 未运行；已接入 AwAUI 原生快照（无屏幕抓取兜底） |
@@ -72,6 +72,8 @@ docs/               # 状态、验证、框架问题、发布说明
 - CLI：`Peapod mcp`（本地工具发现 + 首次工具调用才启动应用）、`Peapod skill [--install]`、`--version/help`。
 - 单页工作流（1–10 页）、模板查询参数变体/URL 迁移、回放队列等待与失败页统计、设置行折叠、移动端提示。
 - 四语言界面补齐；详见 [`GO-ALIGNMENT.md`](GO-ALIGNMENT.md) 第 3 轮。
+- 20 项优化分批落地（跨源捕获/跟随页弹窗/共享 profile、数据与存储硬化、MCP 参数校验、
+  录制浏览器与面板刷新、资源释放、画布边界与 CI）；详见 [`OPTIMIZATIONS.md`](OPTIMIZATIONS.md)。
 
 ## 6. 已知限制
 
