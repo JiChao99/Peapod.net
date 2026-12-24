@@ -4,4 +4,7 @@
     <RootNamespace>Peapod.Core</RootNamespace>
     <AssemblyName>Peapod.Core</AssemblyName>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="../../docs/SKILL.md" LogicalName="Peapod.Core.Skill.md" />
+  </ItemGroup>
 </Project>

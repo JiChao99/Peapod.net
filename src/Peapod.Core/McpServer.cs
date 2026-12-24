@@ -16,7 +16,7 @@ namespace Peapod.Core;
 public sealed class McpServer : IDisposable
 {
     public const string Instructions =
-        "Peapod mirrors one primary web page onto 2-10 follower pages. " +
+        "Peapod opens 1-10 pages total: one primary web page and up to nine follower pages. " +
         "Use peapod_status to inspect the task and pages, peapod_start to open pages, " +
         "peapod_navigate to move the primary (followers follow via navigation follow), " +
         "peapod_send_operation to replay a click/input/scroll on followers, peapod_screenshot " +
@@ -96,39 +96,11 @@ public sealed class McpServer : IDisposable
     /// <summary>把端点与 token 写进仅本用户可读的发现文件，免得 agent 去翻日志。</summary>
     private void WriteDiscovery()
     {
-        var dir = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        if (string.IsNullOrEmpty(dir))
+        if (string.IsNullOrEmpty(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)))
         {
             return;
         }
-        dir = Path.Combine(dir, "Peapod");
-        Directory.CreateDirectory(dir);
-        try
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            }
-        }
-        catch (IOException)
-        {
-            // 权限收紧是尽力而为。
-        }
-        var path = Path.Combine(dir, "mcp.json");
-        var json = JsonSerializer.Serialize(new Dictionary<string, string> { ["url"] = Url, ["token"] = Token }, Json.Compact);
-        var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        File.WriteAllText(tmp, json);
-        try
-        {
-            if (!OperatingSystem.IsWindows())
-            {
-                File.SetUnixFileMode(tmp, UnixFileMode.UserRead | UnixFileMode.UserWrite);
-            }
-        }
-        catch (IOException)
-        {
-        }
-        File.Move(tmp, path, overwrite: true);
+        McpDiscoveryFile.Write(McpDiscoveryFile.DefaultPath(), Url, Token);
     }
 
     private async Task AcceptLoopAsync()
@@ -148,6 +120,8 @@ public sealed class McpServer : IDisposable
         }
     }
 
+    private const int MaxRequestBodyBytes = 1 << 20;
+
     private async Task HandleAsync(HttpListenerContext ctx)
     {
         var req = ctx.Request;
@@ -160,13 +134,6 @@ public sealed class McpServer : IDisposable
                 await WriteTextAsync(res, "peapod: POST /mcp").ConfigureAwait(false);
                 return;
             }
-            if (!string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
-            {
-                res.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
-                res.Headers.Add("Allow", "POST");
-                await WriteTextAsync(res, "peapod: only POST /mcp is served").ConfigureAwait(false);
-                return;
-            }
             if (!Authorized(req))
             {
                 res.StatusCode = (int)HttpStatusCode.Unauthorized;
@@ -174,20 +141,62 @@ public sealed class McpServer : IDisposable
                 await WriteTextAsync(res, "peapod: send Authorization: Bearer <token>").ConfigureAwait(false);
                 return;
             }
-            // 拒绝浏览器跨源调用（Origin 与本端点不一致即拒绝）。
+            // 拒绝浏览器跨源调用（Origin 必须是本端点自己的 loopback origin）。
             var origin = req.Headers["Origin"];
-            if (!string.IsNullOrEmpty(origin) && !IsLoopbackOrigin(origin))
+            if (!string.IsNullOrEmpty(origin) && !IsAllowedOrigin(origin))
             {
                 res.StatusCode = (int)HttpStatusCode.Forbidden;
                 await WriteTextAsync(res, "peapod: cross-origin requests are rejected").ConfigureAwait(false);
                 return;
             }
-
-            string body;
-            using (var reader = new StreamReader(req.InputStream, req.ContentEncoding ?? Encoding.UTF8))
+            if (string.Equals(req.HttpMethod, "GET", StringComparison.OrdinalIgnoreCase))
             {
-                body = await reader.ReadToEndAsync().ConfigureAwait(false);
+                // 与 Go 版端点保持同一探活契约：无 SSE Accept 头的 GET 返回 400。
+                var accept = req.Headers["Accept"] ?? string.Empty;
+                if (!accept.Contains("text/event-stream", StringComparison.OrdinalIgnoreCase))
+                {
+                    res.StatusCode = (int)HttpStatusCode.BadRequest;
+                    await WriteTextAsync(res, "peapod: Accept must contain 'text/event-stream' for GET requests").ConfigureAwait(false);
+                }
+                else
+                {
+                    res.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
+                    res.Headers.Add("Allow", "POST");
+                    await WriteTextAsync(res, "peapod: use POST /mcp for JSON-RPC requests").ConfigureAwait(false);
+                }
+                return;
             }
+            if (!string.Equals(req.HttpMethod, "POST", StringComparison.OrdinalIgnoreCase))
+            {
+                res.StatusCode = (int)HttpStatusCode.MethodNotAllowed;
+                res.Headers.Add("Allow", "POST, GET");
+                await WriteTextAsync(res, "peapod: only POST /mcp is served").ConfigureAwait(false);
+                return;
+            }
+            if (req.ContentLength64 > MaxRequestBodyBytes)
+            {
+                res.StatusCode = (int)HttpStatusCode.RequestEntityTooLarge;
+                await WriteTextAsync(res, "peapod: request body too large").ConfigureAwait(false);
+                return;
+            }
+            byte[] bodyBytes;
+            using (var ms = new MemoryStream())
+            {
+                var buffer = new byte[8192];
+                int read;
+                while ((read = await req.InputStream.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false)) > 0)
+                {
+                    if (ms.Length + read > MaxRequestBodyBytes)
+                    {
+                        res.StatusCode = (int)HttpStatusCode.RequestEntityTooLarge;
+                        await WriteTextAsync(res, "peapod: request body too large").ConfigureAwait(false);
+                        return;
+                    }
+                    ms.Write(buffer, 0, read);
+                }
+                bodyBytes = ms.ToArray();
+            }
+            var body = Encoding.UTF8.GetString(bodyBytes);
             var payload = await DispatchAsync(body).ConfigureAwait(false);
             if (payload is null)
             {
@@ -233,11 +242,28 @@ public sealed class McpServer : IDisposable
         return System.Security.Cryptography.CryptographicOperations.FixedTimeEquals(ba, bb);
     }
 
-    private static bool IsLoopbackOrigin(string origin) =>
-        origin.StartsWith("http://127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
-        origin.StartsWith("http://localhost", StringComparison.OrdinalIgnoreCase) ||
-        origin.StartsWith("https://127.0.0.1", StringComparison.OrdinalIgnoreCase) ||
-        origin.StartsWith("https://localhost", StringComparison.OrdinalIgnoreCase);
+    private bool IsAllowedOrigin(string origin)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri) || uri.UserInfo.Length > 0)
+        {
+            return false;
+        }
+        if (!string.Equals(uri.Scheme, "http", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(uri.Scheme, "https", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+        if (uri.AbsolutePath is not ("/" or ""))
+        {
+            return false;
+        }
+        var host = uri.Host.Trim('[', ']');
+        if (host is not ("127.0.0.1" or "localhost" or "::1"))
+        {
+            return false;
+        }
+        return Uri.TryCreate(Url, UriKind.Absolute, out var self) && uri.Port == self.Port;
+    }
 
     private static async Task WriteTextAsync(HttpListenerResponse res, string text)
     {
@@ -283,14 +309,13 @@ public sealed class McpServer : IDisposable
             return ErrorBody(null, -32600, "invalid request");
         }
         var hasId = msg.TryGetPropertyValue("id", out var idNode) && idNode is not null;
-        object? id = null;
-        if (hasId)
+        var id = hasId ? idNode!.DeepClone() : null;
+        if (msg.TryGetPropertyValue("method", out var methodNode) is false ||
+            methodNode is not JsonValue methodValue ||
+            !methodValue.TryGetValue<string>(out var method))
         {
-            id = idNode!.GetValueKind() == JsonValueKind.Number
-                ? idNode.AsValue()!.GetValue<int>()
-                : idNode.ToString();
+            return ErrorBody(id, -32600, "invalid request: method must be a string");
         }
-        var method = msg["method"]?.GetValue<string>() ?? string.Empty;
 
         if (method.StartsWith("notifications/", StringComparison.Ordinal))
         {
@@ -311,7 +336,7 @@ public sealed class McpServer : IDisposable
                         {
                             ["name"] = "peapod",
                             ["title"] = "Peapod",
-                            ["version"] = "0.1.0",
+                            ["version"] = Cli.AppVersion,
                         },
                         ["instructions"] = Instructions,
                     };
@@ -335,9 +360,18 @@ public sealed class McpServer : IDisposable
                 }
                 case "tools/call":
                 {
-                    var parameters = msg["params"] as JsonObject;
-                    var name = parameters?["name"]?.GetValue<string>() ?? string.Empty;
-                    var arguments = parameters?["arguments"] as JsonObject ?? new JsonObject();
+                    if (msg["params"] is not JsonObject parameters ||
+                        parameters["name"] is not JsonValue nameValue ||
+                        !nameValue.TryGetValue<string>(out var name) || name.Length == 0)
+                    {
+                        return ErrorBody(id, -32602, "invalid params: tools/call requires a tool name");
+                    }
+                    if (parameters.TryGetPropertyValue("arguments", out var argsNode) &&
+                        argsNode is not null && argsNode is not JsonObject)
+                    {
+                        return ErrorBody(id, -32602, "invalid params: arguments must be an object");
+                    }
+                    var arguments = argsNode as JsonObject ?? new JsonObject();
                     var callResult = await McpTools.CallAsync(_engine, name, arguments).ConfigureAwait(false);
                     _engine.RecordMcpCall(name, !callResult.IsError, callResult.Text);
                     var content = new JsonArray { new JsonObject { ["type"] = "text", ["text"] = callResult.Text } };
@@ -367,29 +401,21 @@ public sealed class McpServer : IDisposable
         }
     }
 
-    private static string ResultBody(object? id, JsonObject result) =>
+    private static string ResultBody(JsonNode? id, JsonObject result) =>
         JsonSerializer.Serialize(new JsonObject
         {
             ["jsonrpc"] = "2.0",
-            ["id"] = ToNode(id),
+            ["id"] = id?.DeepClone(),
             ["result"] = result,
         }, Json.Compact);
 
-    private static string ErrorBody(object? id, int code, string message) =>
+    private static string ErrorBody(JsonNode? id, int code, string message) =>
         JsonSerializer.Serialize(new JsonObject
         {
             ["jsonrpc"] = "2.0",
-            ["id"] = ToNode(id),
+            ["id"] = id?.DeepClone(),
             ["error"] = new JsonObject { ["code"] = code, ["message"] = message },
         }, Json.Compact);
-
-    private static JsonNode? ToNode(object? id) => id switch
-    {
-        null => null,
-        int i => JsonValue.Create(i),
-        string s => JsonValue.Create(s),
-        _ => JsonValue.Create(id.ToString()),
-    };
 
     public void Dispose()
     {

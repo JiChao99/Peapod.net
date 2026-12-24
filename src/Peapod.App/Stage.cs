@@ -247,6 +247,13 @@ public sealed partial class Stage : Component
         var containerStyle = mobile
             ? "flex:1;min-width:0;max-width:100%;min-height:0;overflow:auto;padding:12px;display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));grid-auto-rows:minmax(360px,1fr);gap:12px;align-content:stretch;"
             : "flex:1;min-width:0;max-width:100%;min-height:0;position:relative;overflow:hidden;padding:12px;";
+        var mobileHint = mobile && pages.Count > 1
+            ? new Div
+            {
+                Style = "flex:0 0 auto;padding:6px 14px;border-bottom:1px solid var(--arc-border);background-color:var(--arc-surface);font-size:11px;color:var(--arc-text-muted);",
+                Children = [new Text(Tr("ui.mobile.hint"))],
+            }
+            : new Div();
 
         return new Div
         {
@@ -254,6 +261,7 @@ public sealed partial class Stage : Component
             Children =
             [
                 header,
+                mobileHint,
                 new Div
                 {
                     Style = containerStyle,

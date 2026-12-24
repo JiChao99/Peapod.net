@@ -41,7 +41,7 @@ public sealed partial class PeapodEngine
     /// <summary>把设置方案载入表单（不可信输入：校验页数、模式、UA 预设、分辨率与脚本大小）。</summary>
     public string? ApplyProfile(ProfileData p)
     {
-        if (p.Pages.Count is < 2 or > 10)
+        if (p.Pages.Count is < 1 or > 10)
         {
             return Tr("err.profilesPages");
         }

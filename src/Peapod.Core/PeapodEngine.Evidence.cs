@@ -259,7 +259,7 @@ public sealed partial class PeapodEngine
                 {
                     return false;
                 }
-                if (p.SyncOn && (p.Queue.Count > 0 || p.Replaying))
+                if (p.SyncOn && (p.Queue.Count > 0 || p.Queue.InFlight > 0 || p.Replaying))
                 {
                     return false;
                 }
@@ -380,7 +380,56 @@ public sealed partial class PeapodEngine
                 }
             }
         }
-        FinishReplayRun(rp, string.Empty);
+        var waitErr = await WaitReplayQueuesAsync(rp).ConfigureAwait(false);
+        FinishReplayRun(rp, waitErr);
+    }
+
+    /// <summary>
+    /// 等所有合格页面把已入队的回放操作执行完（或暂停），完成后再把 active 置为 false，
+    /// 这样 done/failed 计数稳定；等待预算 15s，取消或任务停止时提前返回原因。
+    /// </summary>
+    internal async Task<string> WaitReplayQueuesAsync(ReplayRun rp)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        while (true)
+        {
+            if (rp.Quit.IsCancellationRequested)
+            {
+                return "cancelled";
+            }
+            var busy = false;
+            lock (_mu)
+            {
+                if (_taskId != rp.TaskId || _status != "running")
+                {
+                    return "task stopped";
+                }
+                foreach (var id in _order)
+                {
+                    if (!_pages.TryGetValue(id, out var p) || p.Closed || !p.SyncOn || p.Status == "paused")
+                    {
+                        continue;
+                    }
+                    if (p.Replaying || p.Queue.Count > 0 || p.Queue.InFlight > 0)
+                    {
+                        busy = true;
+                        break;
+                    }
+                }
+            }
+            if (!busy || DateTime.UtcNow >= deadline)
+            {
+                return string.Empty;
+            }
+            try
+            {
+                await Task.Delay(50, rp.Quit.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return "cancelled";
+            }
+        }
     }
 
     /// <summary>
@@ -423,6 +472,11 @@ public sealed partial class PeapodEngine
         {
             rp.Active = false;
             rp.Err = errMsg;
+            if (errMsg.Length == 0 && rp.Failed > 0)
+            {
+                var lang = _langPublished.Length > 0 ? _langPublished : _lang;
+                _notice = I18n.Tr(lang, rp.Failed == 1 ? "notice.replayFailedOne" : "notice.replayFailedMany", rp.Failed);
+            }
         }
         PushState();
     }

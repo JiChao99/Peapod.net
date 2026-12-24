@@ -1,7 +1,7 @@
 # Peapod（AwAUI / .NET 版）总览
 
 > ⚠️ **Preview**：项目仍在快速迭代，界面、功能、数据格式和架构都可能发生较大调整。
-> 最后更新：2026-12-21 ｜ 目标平台：Windows / macOS / Linux ｜ 原版：[JiChao99/peapod](https://github.com/JiChao99/peapod)
+> 最后更新：2026-12-24 ｜ 目标平台：Windows / macOS / Linux ｜ 原版：[JiChao99/peapod](https://github.com/JiChao99/peapod)
 
 ## 1. 项目是什么
 
@@ -16,7 +16,7 @@
 | 维度 | 状态 |
 | --- | --- |
 | 构建 | ✅ `dotnet build src/Peapod.App` 0 warning / 0 error |
-| 单测 | ✅ Core 147/147 |
+| 单测 | ✅ Core 203/203 |
 | Windows 桌面 | ✅ 核心链路实测：双页渲染、导航跟随、操作同步、共享存储、MCP、诊断、主题；0.2.26 升级后复测启动与原生快照 |
 | Linux 桌面 | ⚠️ 旧构建验证过，当前版本未复测 |
 | macOS 桌面 | ❌ 未运行；已接入 AwAUI 原生快照（无屏幕抓取兜底） |
@@ -29,7 +29,8 @@
 | 同步控制 | ✅ 同步节奏（0/100/250/500 ms）、仅主页面可操作、每页 JS 注入 |
 | 设置与变体 | ✅ 批量添加、复制页面、运行中改 URL、配置方案、最近任务、自由画布、整张画布截图 |
 | 验证与证据 | ✅ 验证/自然语言断言、`peapod_verify`、页面差异、流程时间线、证据面板、录制弹窗捕获 |
-| 自动化 | ✅ MCP 本机/私网导航警告与免警告名单、MCP 活动日志 |
+| 自动化 | ✅ MCP 本机/私网导航警告与免警告名单、MCP 活动日志、`Peapod mcp` 惰性 stdio 桥接、`Peapod skill --install` |
+| 语言 | ✅ 简体中文 / 繁體中文 / 日本語 / English（与 Go v0.20.1 对齐） |
 
 ## 3. 技术栈与版本
 
@@ -65,6 +66,12 @@ docs/               # 状态、验证、框架问题、发布说明
   固定启动/停止操作栏、录制列表缓存。
 
 详细记录见 [`UPDATE-0.2.26.md`](UPDATE-0.2.26.md)、[`GO-ALIGNMENT.md`](GO-ALIGNMENT.md) 与 [`UPDATE-0.2.18.md`](UPDATE-0.2.18.md)。
+
+### 2026-12-24：同步 Go v0.20.1
+
+- CLI：`Peapod mcp`（本地工具发现 + 首次工具调用才启动应用）、`Peapod skill [--install]`、`--version/help`。
+- 单页工作流（1–10 页）、模板查询参数变体/URL 迁移、回放队列等待与失败页统计、设置行折叠、移动端提示。
+- 四语言界面补齐；详见 [`GO-ALIGNMENT.md`](GO-ALIGNMENT.md) 第 3 轮。
 
 ## 6. 已知限制
 

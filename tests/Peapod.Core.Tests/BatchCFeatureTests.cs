@@ -56,10 +56,11 @@ public class BatchCFeatureTests
     }
 
     [Fact]
-    public void ApplyProfile_RejectsBadPageCountAndOversizedScript()
+    public void ApplyProfile_AllowsSinglePageAndRejectsBadPageCountAndOversizedScript()
     {
         var app = new PeapodEngine();
-        Assert.NotNull(app.ApplyProfile(new ProfileData { Pages = [new ProfilePage { Url = "https://a.com" }] }));
+        Assert.Null(app.ApplyProfile(new ProfileData { Pages = [new ProfilePage { Url = "https://a.com" }] }));
+        Assert.NotNull(app.ApplyProfile(new ProfileData { Pages = [] }));
         Assert.NotNull(app.ApplyProfile(new ProfileData
         {
             Pages =

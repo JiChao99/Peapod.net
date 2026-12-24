@@ -60,7 +60,9 @@ public sealed record ReplayState(
     [property: JsonPropertyName("done")] int Done,
     [property: JsonPropertyName("total")] int Total,
     [property: JsonPropertyName("skipped")] int Skipped,
-    [property: JsonPropertyName("error")] string? Error);
+    [property: JsonPropertyName("error")] string? Error,
+    [property: JsonPropertyName("failed")]
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int Failed = 0);
 
 /// <summary>面板里显示的最近 MCP 调用记录。</summary>
 public sealed record McpCallEntry(

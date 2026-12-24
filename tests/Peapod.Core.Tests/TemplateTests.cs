@@ -69,7 +69,8 @@ public class TemplateTests
     [InlineData("https://a.com/en/", "https://a.com/en", true)]
     [InlineData("https://a.com/", "https://a.com", true)]
     [InlineData("https://a.com/en//", "https://a.com/en", true)]
-    [InlineData("https://a.com/?lang=en", "", false)]
+    [InlineData("https://a.com/?lang=en", "https://a.com?lang=en", true)]
+    [InlineData("https://a.com/?", "", false)]
     [InlineData("https://a.com/en#frag", "", false)]
     // 裸 '#' 有空片段，但同样会吞掉追加的路径。
     [InlineData("https://a.com/en#", "", false)]
@@ -97,7 +98,7 @@ public class TemplateTests
         Assert.Equal("https://a.com/en/shop",
             Template.Preview("https://{host}/{lang}/", "host=a.com, lang=en", "/shop"));
         // 查询串基址要报错，而不是拼出 https://a.com/?lang=en/shop
-        Assert.NotEqual("https://a.com/?lang=en/shop",
+        Assert.Equal("https://a.com/shop?lang=en",
             Template.Preview("https://{host}/?lang={lang}", "host=a.com, lang=en", "/shop"));
     }
 }
