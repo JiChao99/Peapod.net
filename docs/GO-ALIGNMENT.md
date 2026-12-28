@@ -62,11 +62,22 @@
 - 组合根改用 `.UseDevToolsPanel()` / `Run<PeapodApplication>`，删除过时 API 与平台条件 WebView 注册。
 - 已验证：Win32 自定义 User-Agent 生效、原生快照、验证、GPU 与 `--software` 界面渲染、MCP 惰性启停；详见 `UPDATE-0.3.16.md`。
 
+## 第 5 轮：升级 AwAUI 0.3.29 / Arc 0.3.11 + 同步 Go 主分支（2026-12-29）
+
+1. **框架升级**：AwAUI 0.3.16 → 0.3.29，AwAUI.Arc 0.3.7 → 0.3.11，接入 `Platform.Get<IAppearancePreference>()` / `Platform.Preferences` 与 Arc `CopyButton`，GPU ClearType、字体回退、D3D11/Win32 修复随新版生效。
+2. **可折叠侧栏**：标题栏开关 + 面板按钮 + 左缘拉手、`Ctrl/⌘+B`、`workspace.sidebarCollapsed` 手动状态持久化、`workspace.autoCollapseSidebar` 运行时自动收起/结束恢复、舞台紧凑停止/取消按钮、空闲收起提示、舞台左下角通知 toast、最近任务紧凑单行与 Tooltip、无方案时隐藏方案选择行。
+3. **整页设置**：设置模态改为标题栏下整页覆盖层，左侧五节导航（外观与语言 / 工作台 / 任务默认选项 / MCP 导航 / 更新）；外观实时预览、取消回滚、保存落盘、恢复默认、未保存标记、`Esc` / `Ctrl/⌘+S` 快捷键；工作台自动收起开关与键帽说明；更新页打开发布页（G10 仍待框架）。
+4. **导航跟随语义补齐**：移植 Go v0.20.1 的 `inferPlainBases`（同源首段路径变体 + 查询参数变体）与 `sameFollowURL` / `sameFollowURLNormalized` 语义 URL 比较，修复同源不同路径双页初始导航被错误映射到主页面路径的旧问题。
+5. **四语言新文案**：设置页、侧栏、面板标题、关闭提示与更新页补齐 zh / zh-Hant / ja / en。
+
+验证：`dotnet build src/Peapod.App`（Debug/Release）0 warning / 0 error；`dotnet test tests/Peapod.Core.Tests` 231/231 通过；Windows 界面与 MCP 烟测见 `UPDATE-0.3.29.md`。
+
 ## 仍待处理 / AwAUI 暂不支持
 
-- **每页分辨率驱动实际视口**：AwAUI 0.3.16 WebView 仍没有设备指标覆盖 API（G5），配置分辨率仍只保存/录制。
-- **逐页网络模拟**（离线/延迟/带宽）：AwAUI 0.3.16 WebView 没有对应 API，Go 版 Windows WebView2 的该能力暂无法对齐（G9）。
-- **应用内签名更新检查**：Go 版依赖 MyGo updater；AwAUI 0.3.16 没有对应签名更新器 API，暂未实现（G10）。
-- **配置分辨率/最近帧截图**：0.3.16 `CaptureSnapshotAsync` 仍仅有当前视图 PNG，窗口最小化/隐藏时可能超时（G11）。
+- **每页分辨率驱动实际视口**：AwAUI 0.3.29 WebView 仍没有设备指标覆盖 API（G5），配置分辨率仍只保存/录制。
+- **逐页网络模拟**（离线/延迟/带宽）：AwAUI 0.3.29 WebView 没有对应 API，Go 版 Windows WebView2 的该能力暂无法对齐（G9）。
+- **应用内签名更新检查**：Go 版依赖 MyGo updater；AwAUI 0.3.29 没有对应签名更新器 API，暂未实现（G10）；设置页目前仅提供打开发布页。
+- **配置分辨率/最近帧截图**：0.3.29 `CaptureSnapshotAsync` 仍仅有当前视图 PNG/位图，窗口最小化/隐藏时可能超时（G11）。
+- **窗口级命令/快捷键与覆盖层焦点原语**：本轮在应用层手写 `PreviewKeyDown`、`inert`/`aria-hidden`/`pointer-events`，建议框架化（见 `FRAMEWORK-NEEDS.md` 第 5 项）。
 - **自由画布细节**：当前支持拖动/缩放/吸附/适应窗口，尚未实现多选、层级快捷键、画布缩放比例控制与更细的对齐吸附。
-- **其他**：0.3.17 及 GPU ClearType（#228）等尚未进入 NuGet 0.3.16；Linux / macOS 真机仍未复测。
+- **其他**：Linux / macOS 0.3.29 真机仍未复测；5 项框架级改进建议见 `FRAMEWORK-NEEDS.md`。

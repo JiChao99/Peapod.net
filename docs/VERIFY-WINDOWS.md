@@ -1,7 +1,23 @@
 # Windows 真机验证记录
 
-> 最近更新：2026-12-21（AwAUI 0.2.26 NuGet + AwAUI.Arc 0.1.17 + AwAUI.Generators 0.2.26）
+> 最近更新：2026-12-29（AwAUI 0.3.29 NuGet + AwAUI.Arc 0.3.11 + AwAUI.Generators 0.3.29）
 > 环境：Windows 11 x64 · .NET SDK 11.0.101 · Edge WebView2 Runtime · GPU D3D11
+
+## 2026-12-29 复测（AwAUI 0.3.29 / Arc 0.3.11）
+
+| 验证项 | 结果 | 备注 |
+| --- | --- | --- |
+| `dotnet build src/Peapod.App -c Debug` | ✅ 0 warning / 0 error | 含 `AwAUI.Generators` 胶水生成 |
+| `dotnet build src/Peapod.App -c Release` | ✅ 0 warning / 0 error | |
+| `dotnet test tests/Peapod.Core.Tests` | ✅ 231/231 | 新增 plain 路径/查询变体与语义 URL 跟随回归测试 |
+| 整页设置 | ✅ | 五节导航切换、浅色主题实时预览、未保存标记、取消恢复深色、保存落盘 `preferences.json` 并显示「设置已保存」toast |
+| 可折叠侧栏 | ✅ | 标题栏按钮收起后舞台占满窗口、左缘拉手显示并点击恢复；CSS 宽度过渡；空闲提示显示 |
+| 通知 toast | ✅ | 空 URL 启动错误在舞台左下角显示并可关闭 |
+| MCP 自动收起 / 恢复 | ✅ | `peapod_start` 后侧栏自动收起并在舞台工具栏显示紧凑「停止任务」按钮；`peapod_stop` 后自动展开 |
+| MCP 双页同源不同路径 | ✅ | `/a.html` 与 `/b.html` 均 `ready` 且保留各自 URL（`inferPlainBases` 修复生效） |
+| `peapod_verify` | ✅ | 逐页评估并生成 HTML/JSON 报告与截图，正确标记跨页差异 |
+| GPU ClearType / 字体回退 | ✅ | 0.3.29 包含 #228 与 0.3.28 字体回退修复，界面渲染正常（未做子像素专项测量） |
+| `--software` / Linux / macOS | ⚠️ | 本轮未重跑软件渲染与 Linux/macOS 真机 |
 
 ## 2026-12-21 复测（AwAUI 0.2.26）
 

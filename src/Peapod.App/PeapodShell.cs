@@ -1,15 +1,21 @@
+using System;
+using System.Linq;
+using System.Threading;
 using AwA.Arc;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Peapod.Core;
+using ArcButton = AwA.Arc.Button;
 
 namespace Peapod;
 
 /// <summary>
-/// 根外壳：顶栏 + 设置面板 + 舞台 + 状态栏，并订阅引擎状态变化触发重绘。
+/// 根外壳：顶栏 + 可折叠侧栏 + 舞台（通知浮动层）+ 整页设置，并订阅引擎状态变化触发重绘。
 /// </summary>
 public sealed partial class PeapodShell : Component
 {
+    private const float SidebarWidth = 380f;
+
     private readonly State<int> _rev = new(0);
     private readonly State<string> _lang;
     private readonly State<string> _themeMode;
@@ -19,8 +25,12 @@ public sealed partial class PeapodShell : Component
     private readonly State<bool> _showRecordings = new(false);
     private readonly State<string?> _panel = new((string?)null);
     private readonly State<bool> _showSettings = new(false);
+    private readonly State<bool> _sidebarCollapsed = new(false);
     private AppServices? _services;
     private bool _subscribed;
+    private string _savedLang = "zh";
+    private string _savedTheme = "system";
+    private string _savedScale = "100";
     private string _scalePct = "100";
     private int _refreshPending;
     private string _defaultViewMode = "desktop";
@@ -31,7 +41,14 @@ public sealed partial class PeapodShell : Component
     private string _defaultSyncDelay = "100";
     private bool _mcpWarnPrivate = true;
     private string _mcpAllowlist = string.Empty;
+    private bool _autoCollapseSidebar = true;
+    private bool _sidebarAutoCollapsed;
+    private string _lastStatus = "idle";
     private bool _defaultsApplied;
+    private UIRoot? _keyRoot;
+
+    private static readonly KeyGesture SidebarGesture = KeyGesture.Parse("Mod+B");
+    private static readonly KeyGesture PrimaryActionGesture = KeyGesture.Parse("Mod+Enter");
 
     public PeapodShell()
     {
@@ -53,7 +70,12 @@ public sealed partial class PeapodShell : Component
         }
         _lang = new(lang);
         _themeMode = new(theme);
+        _savedLang = lang;
+        _savedTheme = theme;
+        _savedScale = scale;
         _scalePct = scale;
+        _sidebarCollapsed = new(LoadPreference("workspace.sidebarCollapsed", "false") == "true");
+        _autoCollapseSidebar = LoadPreference("workspace.autoCollapseSidebar", "true") != "false";
         var viewMode = LoadPreference("defaults.viewMode", "desktop");
         _defaultViewMode = viewMode is "mobile" or "free" ? viewMode : "desktop";
         _defaultShareStorage = LoadPreference("defaults.shareStorage", "false") == "true";
@@ -113,6 +135,7 @@ public sealed partial class PeapodShell : Component
         {
             _services.Engine.Changed += OnEngineChanged;
             _subscribed = true;
+            _lastStatus = _services.Engine.Status;
             _services.Engine.SetLang(_lang.Value);
             _services.Engine.ScalePct = _scalePct;
             _services.Engine.ThemeMode = _themeMode.Value;
@@ -120,7 +143,7 @@ public sealed partial class PeapodShell : Component
         }
     }
 
-    private static PreferencesStore? TryPreferences()
+    private static PreferencesStore? LoadPreferences()
     {
         try
         {
@@ -132,11 +155,30 @@ public sealed partial class PeapodShell : Component
         }
     }
 
+    private PreferencesStore? CurrentPreferences()
+    {
+        try
+        {
+            return Root?.Platform.Preferences ?? DesktopServices.Preferences;
+        }
+        catch
+        {
+            try
+            {
+                return DesktopServices.Preferences;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+
     private static string LoadPreference(string key, string fallback)
     {
         try
         {
-            return DesktopServices.Preferences.GetString(key, fallback) ?? fallback;
+            return LoadPreferences() is { } prefs ? prefs.GetString(key, fallback) ?? fallback : fallback;
         }
         catch
         {
@@ -144,25 +186,17 @@ public sealed partial class PeapodShell : Component
         }
     }
 
-    private void PersistAppearance()
+    private void PersistPreference(string key, string value)
     {
-        if (TryPreferences() is not { } prefs)
+        if (CurrentPreferences() is not { } prefs)
         {
             return;
         }
         try
         {
-            if (!string.Equals(prefs.GetString("language"), _lang.Value, StringComparison.Ordinal))
+            if (!string.Equals(prefs.GetString(key), value, StringComparison.Ordinal))
             {
-                prefs.SetString("language", _lang.Value);
-            }
-            if (!string.Equals(prefs.GetString("theme"), _themeMode.Value, StringComparison.Ordinal))
-            {
-                prefs.SetString("theme", _themeMode.Value);
-            }
-            if (!string.Equals(prefs.GetString("scale"), _scalePct, StringComparison.Ordinal))
-            {
-                prefs.SetString("scale", _scalePct);
+                prefs.SetString(key, value);
             }
         }
         catch
@@ -170,6 +204,9 @@ public sealed partial class PeapodShell : Component
             // 偏好写入失败不影响当前会话。
         }
     }
+
+    private void PersistSidebarCollapsed() =>
+        PersistPreference("workspace.sidebarCollapsed", _sidebarCollapsed.Value ? "true" : "false");
 
     /// <summary>AwAUI 0.2.20+ 的 UIHost.ContentScale 提供整界面缩放（对应 Go 版 100/125/150%）。</summary>
     private void ApplyUiScale()
@@ -189,12 +226,85 @@ public sealed partial class PeapodShell : Component
             pct = "100";
         }
         _scalePct = pct;
+        _savedScale = pct;
         if (_services is not null)
         {
             _services.Engine.ScalePct = pct;
         }
         ApplyUiScale();
-        PersistAppearance();
+        PersistPreference("scale", pct);
+        _rev.Value++;
+    }
+
+    private void ToggleSidebar()
+    {
+        _sidebarCollapsed.Value = !_sidebarCollapsed.Value;
+        _sidebarAutoCollapsed = false;
+        PersistSidebarCollapsed();
+        _rev.Value++;
+    }
+
+    private void OnTaskStatusChange(string prev, string next)
+    {
+        static bool Active(string s) => s is "starting" or "running" or "stopping";
+        if (!Active(prev) && next is "starting" or "running")
+        {
+            if (_autoCollapseSidebar && !_sidebarCollapsed.Value)
+            {
+                _sidebarCollapsed.Value = true;
+                _sidebarAutoCollapsed = true;
+            }
+        }
+        if (next is "idle" or "cleanup-error" && _sidebarAutoCollapsed)
+        {
+            _sidebarCollapsed.Value = false;
+            _sidebarAutoCollapsed = false;
+        }
+    }
+
+    private void OpenSettings()
+    {
+        _showSettings.Value = true;
+        _rev.Value++;
+    }
+
+    private void PreviewAppearance(string lang, string theme, string scale)
+    {
+        var normalizedLang = I18n.Normalize(lang) is { Length: > 0 } l ? l : I18n.DefaultLang;
+        var normalizedTheme = theme is "system" or "light" or "dark" ? theme : "system";
+        var normalizedScale = scale is "100" or "125" or "150" ? scale : "100";
+        _lang.Value = normalizedLang;
+        _themeMode.Value = normalizedTheme;
+        _scalePct = normalizedScale;
+        if (_services is not null)
+        {
+            _services.Engine.SetLang(normalizedLang);
+            _services.Engine.ThemeMode = normalizedTheme;
+            _services.Engine.ScalePct = normalizedScale;
+        }
+        ApplyTheme();
+        ApplyUiScale();
+        _rev.Value++;
+    }
+
+    private void CancelSettings()
+    {
+        if (!_showSettings.Value)
+        {
+            return;
+        }
+        _showSettings.Value = false;
+        _lang.Value = _savedLang;
+        _themeMode.Value = _savedTheme;
+        _scalePct = _savedScale;
+        if (_services is not null)
+        {
+            _services.Engine.SetLang(_savedLang);
+            _services.Engine.ThemeMode = _savedTheme;
+            _services.Engine.ScalePct = _savedScale;
+        }
+        ApplyTheme();
+        ApplyUiScale();
         _rev.Value++;
     }
 
@@ -206,8 +316,10 @@ public sealed partial class PeapodShell : Component
             AppServices.UiDispatcher = root.Host?.Dispatcher;
             ArcTheme.Attach(root);
             ApplyUiScale();
-            // 系统深浅外观：框架提供 IAppearancePreference（Win32/macOS 有，无时保持浅色）。
-            if (root.Host?.Window.GetFeature<IAppearancePreference>() is { } appearance)
+            _keyRoot = root;
+            _keyRoot.Input.PreviewKeyDown += OnPreviewKeyDown;
+            // 系统深浅外观：优先使用 0.3 统一 Platform 服务，退回旧窗口特性。
+            if ((Platform.Get<IAppearancePreference>() ?? root.Host?.Window.GetFeature<IAppearancePreference>()) is { } appearance)
             {
                 _appearance = appearance;
                 _systemDark.Value = appearance.PrefersDark;
@@ -261,14 +373,6 @@ public sealed partial class PeapodShell : Component
         }
     }
 
-    /// <summary>system → light → dark → system。</summary>
-    private static string NextThemeMode(string mode) => mode switch
-    {
-        "system" => "light",
-        "light" => "dark",
-        _ => "system",
-    };
-
     /// <summary>首次 Build 可能早于 OnMount，因此服务解析与订阅在两处都会执行。</summary>
     private AppServices? EnsureServices()
     {
@@ -279,6 +383,7 @@ public sealed partial class PeapodShell : Component
         }
         _services.Engine.Changed += OnEngineChanged;
         _subscribed = true;
+        _lastStatus = _services.Engine.Status;
         _services.Engine.SetLang(_lang.Value);
         _services.Engine.ScalePct = _scalePct;
         _services.Engine.ThemeMode = _themeMode.Value;
@@ -288,6 +393,11 @@ public sealed partial class PeapodShell : Component
 
     protected override void OnUnmount()
     {
+        if (_keyRoot is not null)
+        {
+            _keyRoot.Input.PreviewKeyDown -= OnPreviewKeyDown;
+            _keyRoot = null;
+        }
         if (_subscribed && _services is not null)
         {
             _services.Engine.Changed -= OnEngineChanged;
@@ -300,12 +410,49 @@ public sealed partial class PeapodShell : Component
         }
     }
 
+    private void OnPreviewKeyDown(KeyEvent e)
+    {
+        if (e.DefaultPrevented)
+        {
+            return;
+        }
+        if (SidebarGesture.Matches(e))
+        {
+            if (!_showSettings.Value)
+            {
+                e.PreventDefault();
+                ToggleSidebar();
+            }
+            return;
+        }
+        if (PrimaryActionGesture.Matches(e))
+        {
+            if (_showSettings.Value || _services is null)
+            {
+                return;
+            }
+            e.PreventDefault();
+            switch (_services.Engine.Status)
+            {
+                case "idle":
+                    _services.Engine.StartTask();
+                    break;
+                case "running":
+                    _services.Engine.StopTask();
+                    break;
+                case "starting":
+                    _services.Engine.CancelStart();
+                    break;
+            }
+        }
+    }
+
     private void OnEngineChanged()
     {
         var dispatcher = Root?.Host?.Dispatcher;
         if (dispatcher is null || dispatcher.CheckAccess())
         {
-            _rev.Value++;
+            HandleEngineChangedOnUi();
             return;
         }
         // 引擎从回放/导航/录制等后台线程连续上报时合并成一次 UI 刷新，避免逐条 Post 造成整壳重复重建。
@@ -316,8 +463,19 @@ public sealed partial class PeapodShell : Component
         dispatcher.Post(() =>
         {
             Interlocked.Exchange(ref _refreshPending, 0);
-            _rev.Value++;
+            HandleEngineChangedOnUi();
         });
+    }
+
+    private void HandleEngineChangedOnUi()
+    {
+        if (_services is { } services)
+        {
+            var next = services.Engine.Status;
+            OnTaskStatusChange(_lastStatus, next);
+            _lastStatus = next;
+        }
+        _rev.Value++;
     }
 
     protected override Node Build()
@@ -325,6 +483,7 @@ public sealed partial class PeapodShell : Component
         _ = _rev.Value;
         _ = _panel.Value;
         _ = _showSettings.Value;
+        _ = _sidebarCollapsed.Value;
         if (EnsureServices() is not { } services)
         {
             return new Text("Peapod: services unavailable");
@@ -340,6 +499,7 @@ public sealed partial class PeapodShell : Component
             State = state,
             Pages = pages,
             Lang = lang,
+            SidebarCollapsed = _sidebarCollapsed.Value,
             OnSelect = engine.SetActive,
             OnToggleRecordings = () => _showRecordings.Value = !_showRecordings.Value,
             OnOpenPanel = p =>
@@ -347,25 +507,59 @@ public sealed partial class PeapodShell : Component
                 _showRecordings.Value = false;
                 _panel.Value = p;
             },
+            OnStop = () => engine.StopTask(),
+            OnCancelStart = engine.CancelStart,
         };
 
-        var body = new Div
+        var setupPanel = new SetupPanel
         {
-            Style = "flex:1;min-width:0;min-height:0;width:100%;display:flex;position:relative;overflow:hidden;",
+            Engine = engine,
+            State = state,
+            Lang = lang,
+            OnStart = engine.StartTask,
+            OnStop = () => engine.StopTask(),
+            OnCancelStart = engine.CancelStart,
+            OnScaleChange = ChangeScale,
+            Changed = () => _rev.Value++,
+            OnToggleSidebar = ToggleSidebar,
+        };
+
+        var stageWrap = new Div
+        {
+            Style = "flex:1;min-width:0;min-height:0;display:flex;position:relative;",
+            Children = [stage],
+        };
+        if (!_showSettings.Value && state.Notice.Length > 0)
+        {
+            stageWrap.Children.Add(BuildNoticeToast(engine, state.Notice, lang));
+        }
+
+        var sidebarWidth = _sidebarCollapsed.Value ? 0f : SidebarWidth;
+        var sidebarWrap = new Div
+        {
+            Key = "sidebar-wrap",
+            Style = $"width:{sidebarWidth:0.#}px;flex:0 0 auto;min-width:0;min-height:0;display:flex;align-items:stretch;overflow:hidden;transition:width 280ms cubic-bezier(0.22, 1, 0.36, 1);",
+            Children = [setupPanel],
+        };
+
+        var workspaceRow = new Div
+        {
+            Style = "flex:1;min-width:0;min-height:0;display:flex;align-items:stretch;position:relative;overflow:hidden;",
+            Children = [sidebarWrap, stageWrap],
+        };
+
+        var contentStyle = "flex:1;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;overflow:hidden;";
+        if (_showSettings.Value)
+        {
+            contentStyle += "pointer-events:none;";
+        }
+        var content = new Div
+        {
+            Style = contentStyle,
+            AriaHidden = _showSettings.Value ? true : null,
             Children =
             [
-                new SetupPanel
-                {
-                    Engine = engine,
-                    State = state,
-                    Lang = lang,
-                    OnStart = engine.StartTask,
-                    OnStop = () => engine.StopTask(),
-                    OnCancelStart = engine.CancelStart,
-                    OnScaleChange = ChangeScale,
-                    Changed = () => _rev.Value++,
-                },
-                stage,
+                workspaceRow,
                 _showRecordings.Value
                     ? new RecordingsBrowser
                     {
@@ -407,79 +601,145 @@ public sealed partial class PeapodShell : Component
                 },
             ],
         };
-
-        var runtimeHint = state.Pages.Count == 1
-            ? Tr(lang, "ui.runtime.hint.single")
-            : Tr(lang, "ui.runtime.hint", state.Pages.Count);
-        var mcpLine = services.Mcp is { } mcp
-            ? $"MCP {mcp.Url} · {runtimeHint}"
-            : runtimeHint;
-
-        var statusBar = new Div
+        if (_showSettings.Value)
         {
-            Style = "flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:16px;padding:6px 14px;border-top:1px solid var(--arc-border);background-color:var(--arc-surface);font-size:11px;color:var(--arc-text-muted);",
-            Children =
-            [
-                new Text(state.Notice.Length > 0 ? state.Notice : mcpLine)
-                {
-                    Style = "white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;",
-                },
-                new Text(Tr(lang, "status." + StatusKey(state.Status)))
-                {
-                    Style = "flex:0 0 auto;font-weight:600;color:var(--arc-foreground);",
-                },
-            ],
+            content.Attributes["inert"] = "true";
+        }
+
+        var workspace = new Div
+        {
+            Style = "flex:1;min-width:0;min-height:0;position:relative;display:flex;flex-direction:column;overflow:hidden;",
+            Children = [content],
+        };
+
+        if (_sidebarCollapsed.Value && !_showSettings.Value)
+        {
+            workspace.Children.Add(BuildSidebarReveal(lang));
+        }
+        if (_showSettings.Value)
+        {
+            workspace.Children.Add(new SettingsPage
+            {
+                Lang = _lang.Value,
+                Theme = _themeMode.Value,
+                Scale = _scalePct,
+                SavedLang = _savedLang,
+                SavedTheme = _savedTheme,
+                SavedScale = _savedScale,
+                ViewMode = _defaultViewMode,
+                ShareStorage = _defaultShareStorage,
+                Record = _defaultRecord,
+                PrimaryOnly = _defaultPrimaryOnly,
+                Diagnostics = _defaultDiagnostics,
+                SyncDelay = _defaultSyncDelay,
+                McpWarnPrivate = _mcpWarnPrivate,
+                McpAllowlist = _mcpAllowlist,
+                AutoCollapseSidebar = _autoCollapseSidebar,
+                Version = Cli.AppVersion,
+                OnPreview = PreviewAppearance,
+                OnSave = SaveSettings,
+                OnCancel = CancelSettings,
+            });
+        }
+
+        var topBar = new TopBar
+        {
+            State = state,
+            Lang = lang,
+            McpUrl = services.Mcp?.Url,
+            IsSettingsOpen = _showSettings.Value,
+            SidebarCollapsed = _sidebarCollapsed.Value,
+            OnToggleSidebar = ToggleSidebar,
+            OnOpenSettings = OpenSettings,
+            OnCloseSettings = CancelSettings,
         };
 
         return new Div
         {
             Style = $"width:100%;height:100%;display:flex;flex-direction:column;background-color:var(--arc-background, #141414);color:var(--arc-foreground, #f2f2f2);{Ui.ScrollbarStyle}",
+            Children = [topBar, workspace],
+        };
+    }
+
+    private Node BuildNoticeToast(PeapodEngine engine, string notice, string lang)
+    {
+        var dismissLabel = I18n.Tr(lang, "ui.dismiss");
+        return new Div
+        {
+            Style = "position:absolute;left:16px;right:16px;bottom:16px;display:flex;justify-content:flex-start;pointer-events:none;z-index:160;",
             Children =
             [
-                new TopBar
+                new Div
                 {
-                    State = state,
-                    Lang = lang,
-                    Theme = _themeMode.Value,
-                    McpUrl = services.Mcp?.Url,
-                    OnLangChange = v =>
-                    {
-                        _lang.Value = v;
-                        engine.SetLang(v);
-                        PersistAppearance();
-                        _rev.Value++;
-                    },
-                    OnCycleTheme = () =>
-                    {
-                        _themeMode.Value = NextThemeMode(_themeMode.Value);
-                        engine.ThemeMode = _themeMode.Value;
-                        ApplyTheme();
-                        PersistAppearance();
-                        _rev.Value++;
-                    },
-                    OnToggleRecordings = () => _showRecordings.Value = !_showRecordings.Value,
-                    OnOpenSettings = () => _showSettings.Value = true,
+                    Key = "notice-toast",
+                    Style = "pointer-events:auto;max-width:560px;display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:var(--arc-radius-panel);background-color:var(--arc-surface-raised);border:1px solid var(--arc-border);box-shadow:var(--arc-shadow-floating);",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Style = "width:28px;height:28px;border-radius:14px;display:flex;align-items:center;justify-content:center;background-color:var(--arc-accent-subtle);flex:0 0 auto;",
+                            Children = [new Icon(ArcIcons.Info) { Size = "15px" }],
+                        },
+                        new Text(notice)
+                        {
+                            Style = "font-size:13px;line-height:1.45;color:var(--arc-foreground);flex:1;min-width:0;white-space:normal;word-break:break-word;",
+                        },
+                        new Tooltip
+                        {
+                            Content = dismissLabel,
+                            Side = AwAUI.Controls.Primitives.Side.Bottom,
+                            DelayMs = 250,
+                            Children =
+                            [
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Ghost,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => engine.SetNotice(string.Empty),
+                                    Rest = new AttributeDictionary
+                                    {
+                                        ["aria-label"] = dismissLabel,
+                                        ["style"] = "width:24px;height:24px;min-height:24px;padding:0;justify-content:center;flex:0 0 auto;border-radius:var(--arc-radius-control);",
+                                    },
+                                    Children = [new Icon(ArcIcons.X) { Size = "13px" }],
+                                },
+                            ],
+                        },
+                    ],
                 },
-                body,
-                statusBar,
-                _showSettings.Value
-                    ? new SettingsDialog
-                    {
-                        Lang = lang,
-                        Theme = _themeMode.Value,
-                        Scale = _scalePct,
-                        ViewMode = engine.ViewMode,
-                        ShareStorage = engine.ShareStorage,
-                        Record = engine.Record,
-                        PrimaryOnly = engine.PrimaryOnly,
-                        Diagnostics = engine.Diagnostics,
-                        SyncDelay = engine.SyncDelay,
-                        McpWarnPrivate = engine.McpWarnPrivate,
-                        McpAllowlist = engine.McpPrivateAllowlist,
-                        OnClose = () => _showSettings.Value = false,
-                        OnSave = SaveSettings,
-                    }
-                    : new Div(),
+            ],
+        };
+    }
+
+    private Node BuildSidebarReveal(string lang)
+    {
+        var label = I18n.Tr(lang, "ui.sidebar.expandHint", Shortcuts.UseMacConventions ? "⌘" : "Ctrl");
+        return new Div
+        {
+            Style = "position:absolute;left:0;top:50%;transform:translateY(-50%);z-index:40;",
+            Children =
+            [
+                new Tooltip
+                {
+                    Content = label,
+                    Side = AwAUI.Controls.Primitives.Side.Right,
+                    DelayMs = 250,
+                    Children =
+                    [
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Secondary,
+                            Size = ControlSize.Small,
+                            OnClick = _ => ToggleSidebar(),
+                            Rest = new AttributeDictionary
+                            {
+                                ["aria-label"] = label,
+                                ["style"] = "width:24px;height:72px;min-height:72px;padding:0;justify-content:center;border-radius:0 var(--arc-radius-panel) var(--arc-radius-panel) 0;border-left:0;box-shadow:var(--arc-shadow-raised);",
+                            },
+                            Children = [new Icon(ArcIcons.PanelLeft) { Size = "16px" }],
+                        },
+                    ],
+                },
             ],
         };
     }
@@ -491,9 +751,15 @@ public sealed partial class PeapodShell : Component
             return;
         }
         var engine = services.Engine;
-        _lang.Value = I18n.Normalize(v.Lang) is { Length: > 0 } normalizedLang ? normalizedLang : I18n.DefaultLang;
-        _themeMode.Value = v.Theme is "system" or "light" or "dark" ? v.Theme : "system";
-        _scalePct = v.Scale is "100" or "125" or "150" ? v.Scale : "100";
+        var lang = I18n.Normalize(v.Lang) is { Length: > 0 } normalizedLang ? normalizedLang : I18n.DefaultLang;
+        var theme = v.Theme is "system" or "light" or "dark" ? v.Theme : "system";
+        var scale = v.Scale is "100" or "125" or "150" ? v.Scale : "100";
+        _savedLang = lang;
+        _savedTheme = theme;
+        _savedScale = scale;
+        _lang.Value = lang;
+        _themeMode.Value = theme;
+        _scalePct = scale;
         var previousViewMode = _defaultViewMode;
         var nextViewMode = v.ViewMode is "mobile" or "free" ? v.ViewMode : "desktop";
         var modeChanged = previousViewMode != nextViewMode;
@@ -507,6 +773,7 @@ public sealed partial class PeapodShell : Component
         _defaultSyncDelay = PeapodEngine.SyncDelayOptions.Contains(v.SyncDelay) ? v.SyncDelay : "100";
         _mcpWarnPrivate = v.McpWarnPrivate;
         _mcpAllowlist = v.McpAllowlist ?? string.Empty;
+        _autoCollapseSidebar = v.AutoCollapseSidebar;
         engine.SetLang(_lang.Value);
         engine.ScalePct = _scalePct;
         engine.ThemeMode = _themeMode.Value;
@@ -542,7 +809,7 @@ public sealed partial class PeapodShell : Component
 
     private void PersistSettings(SettingsValues v)
     {
-        if (TryPreferences() is not { } prefs)
+        if (CurrentPreferences() is not { } prefs)
         {
             return;
         }
@@ -559,20 +826,10 @@ public sealed partial class PeapodShell : Component
             prefs.SetString("defaults.syncDelay", _defaultSyncDelay);
             prefs.SetString("mcp.warnPrivate", _mcpWarnPrivate ? "true" : "false");
             prefs.SetString("mcp.allowlist", _mcpAllowlist);
+            prefs.SetString("workspace.autoCollapseSidebar", _autoCollapseSidebar ? "true" : "false");
         }
         catch
         {
         }
     }
-
-    private static string StatusKey(string status) => status switch
-    {
-        "running" => "running",
-        "starting" => "starting",
-        "stopping" => "stopping",
-        "cleanup-error" => "cleanupError",
-        _ => "idle",
-    };
-
-    private static string Tr(string lang, string key, params object?[] args) => I18n.Tr(lang, key, args);
 }

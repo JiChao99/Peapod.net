@@ -105,7 +105,7 @@ public sealed partial class PeapodEngine
             {
                 // 本页导航了：任何预期由回放引起的导航已经落地，跟随可在主页面下一次移动时动作。
                 p.NavPendingAt = default;
-                if (p.PendingNav == url)
+                if (NavFollow.SameFollowUrl(p.PendingNav, url))
                 {
                     p.PendingNav = string.Empty;
                 }
@@ -458,7 +458,7 @@ public sealed partial class PeapodEngine
         {
             return string.Empty;
         }
-        if (p.PendingNav.Length == 0 || p.PendingNav == p.Url)
+        if (p.PendingNav.Length == 0 || NavFollow.SameFollowUrl(p.PendingNav, p.Url))
         {
             return string.Empty;
         }
@@ -497,7 +497,7 @@ public sealed partial class PeapodEngine
                     p.PendingNav = string.Empty;
                     p.NavPendingAt = default;
                     host = p.Host;
-                    reached = target == p.Url;
+                    reached = NavFollow.SameFollowUrl(target, p.Url);
                 }
                 else
                 {
@@ -528,7 +528,7 @@ public sealed partial class PeapodEngine
         {
             lock (_mu)
             {
-                if (p.Closed || p.Status == "paused" || p.Url == target)
+                if (p.Closed || p.Status == "paused" || NavFollow.SameFollowUrl(p.Url, target))
                 {
                     return;
                 }
@@ -669,7 +669,7 @@ public sealed partial class PeapodEngine
                 f.Queue.Push(new Operation { Type = Operation.NavBarrier });
                 continue;
             }
-            if (target == f.Url)
+            if (NavFollow.SameFollowUrl(target, f.Url))
             {
                 f.PendingNav = string.Empty;
                 continue;

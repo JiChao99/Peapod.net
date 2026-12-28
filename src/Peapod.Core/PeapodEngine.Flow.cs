@@ -83,7 +83,7 @@ public sealed partial class PeapodEngine
             if (primary is not null && !p.IsPrimary && p.SyncOn && p.Status == "ready" && p.PendingNav.Length == 0 && pending == 0)
             {
                 var want = NavFollow.MapNavigation(primary.Base, p.Base, primary.Url);
-                if (want.Length > 0 && !string.Equals(want.TrimEnd('/'), p.Url.TrimEnd('/'), StringComparison.OrdinalIgnoreCase))
+                if (want.Length > 0 && !NavFollow.SameFollowUrlNormalized(want, p.Url))
                 {
                     snap.Diverged = true;
                 }

@@ -23,6 +23,7 @@ public sealed partial class SetupPanel : Component
     public Action? OnCancelStart { get; set; }
     public Action<string>? OnScaleChange { get; set; }
     public Action? Changed { get; set; }
+    public Action? OnToggleSidebar { get; set; }
 
     private readonly State<string> _mode = new("basic");
     private readonly State<bool> _bulkOpen = new(false);
@@ -176,11 +177,16 @@ public sealed partial class SetupPanel : Component
                 };
                 var pageCount = recent.Profile.Pages.Count;
                 var meta = pageCount == 1 ? Tr("ui.recent.metaOne", modeLabel) : Tr("ui.recent.meta", pageCount, modeLabel);
-                if (recent.Profile.Pages.Count > 0 && recent.Profile.Pages[0].Url.Length > 0 && string.IsNullOrEmpty(recent.Profile.Template))
+                var tip = title;
+                if (meta.Length > 0)
                 {
-                    meta += " · " + recent.Profile.Pages[0].Url;
+                    tip += " · " + meta;
                 }
-                children.Add(new Card
+                if (recent.Profile.Pages.Count > 0 && recent.Profile.Pages[0].Url.Length > 0)
+                {
+                    tip += " · " + recent.Profile.Pages[0].Url;
+                }
+                var card = new Card
                 {
                     Key = "recent-" + recent.SavedAt + "-" + title,
                     Interactive = true,
@@ -198,21 +204,35 @@ public sealed partial class SetupPanel : Component
                             Refresh();
                         }
                     },
+                    Rest = new AttributeDictionary { ["style"] = "flex:1;min-width:0;" },
                     Children =
                     [
                         new Div
                         {
-                            Style = "padding:8px 10px;display:flex;flex-direction:column;gap:2px;",
+                            Style = "min-height:34px;box-sizing:border-box;padding:7px 10px;display:flex;align-items:center;gap:8px;",
                             Children =
                             [
-                                new Text(title) { Style = "font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
-                                new Text(meta)
+                                new Icon(ArcIcons.Clock3) { Key = "recent-icon-" + recent.SavedAt, Size = "14px" },
+                                new Text(title)
                                 {
-                                    Style = "font-size:11px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                                    Style = "font-size:13px;font-weight:600;max-width:140px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 0 auto;",
                                 },
+                                new Text("· " + meta)
+                                {
+                                    Style = "font-size:11px;color:var(--arc-text-muted);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                                },
+                                new Icon(ArcIcons.ChevronRight) { Key = "recent-chevron-" + recent.SavedAt, Size = "14px" },
                             ],
                         },
                     ],
+                };
+                children.Add(new Tooltip
+                {
+                    Key = "recent-tooltip-" + recent.SavedAt,
+                    Content = tip,
+                    Side = AwAUI.Controls.Primitives.Side.Bottom,
+                    DelayMs = 300,
+                    Children = [card],
                 });
             }
         }
@@ -506,19 +526,50 @@ public sealed partial class SetupPanel : Component
                 Style = "font-size:12px;color:var(--arc-danger);",
             });
         }
-        if (State.Notice.Length > 0)
+
+        var primaryModifier = Shortcuts.UseMacConventions ? "⌘" : "Ctrl";
+        var collapseHint = Tr("ui.sidebar.collapseHint", primaryModifier);
+        var runningNow = State.Status is "running" or "starting" or "stopping";
+        var header = new Div
         {
-            footerChildren.Add(new Text(State.Notice)
-            {
-                Style = "font-size:11px;line-height:1.45;color:var(--arc-text-muted);white-space:normal;word-break:break-word;",
-            });
-        }
+            Style = "height:42px;flex:0 0 auto;display:flex;align-items:center;gap:8px;padding:4px 12px 2px 18px;",
+            Children =
+            [
+                new Icon(runningNow ? ArcIcons.Gauge : ArcIcons.SlidersHorizontal) { Size = "14px" },
+                new Text(Tr(runningNow ? "ui.panel.runtime" : "ui.panel.config"))
+                {
+                    Style = "font-size:12px;font-weight:600;color:var(--arc-text-secondary);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                },
+                new Tooltip
+                {
+                    Content = collapseHint,
+                    Side = AwAUI.Controls.Primitives.Side.Bottom,
+                    DelayMs = 250,
+                    Children =
+                    [
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Ghost,
+                            Size = ControlSize.Small,
+                            OnClick = _ => OnToggleSidebar?.Invoke(),
+                            Rest = new AttributeDictionary
+                            {
+                                ["aria-label"] = collapseHint,
+                                ["style"] = "width:28px;height:28px;min-height:28px;padding:0;justify-content:center;border-radius:var(--arc-radius-control);color:var(--arc-text-muted);",
+                            },
+                            Children = [new Icon(ArcIcons.PanelLeft) { Size = "15px" }],
+                        },
+                    ],
+                },
+            ],
+        };
 
         return new Div
         {
             Style = $"width:380px;flex:0 0 380px;min-height:0;display:flex;flex-direction:column;border-right:1px solid var(--arc-border);background-color:var(--arc-surface);{Ui.ScrollbarStyle}",
             Children =
             [
+                header,
                 new ScrollArea
                 {
                     Orientation = ScrollOrientation.Vertical,
@@ -551,6 +602,123 @@ public sealed partial class SetupPanel : Component
         {
             options.Add(new SelectOption(name, name));
         }
+        var body = new NodeList
+        {
+            SectionLabel(Tr("ui.profiles")),
+        };
+        // 没有已保存方案时只保留紧凑的“命名并保存”一行，避免空选择器占位（对齐 Go 版）。
+        if (_profiles.Value.Count > 0)
+        {
+            body.Add(new Div
+            {
+                Style = "display:flex;gap:6px;align-items:center;",
+                Children =
+                [
+                    new Div
+                    {
+                        Style = "flex:1;min-width:0;display:flex;",
+                        Children =
+                        [
+                            new ArcSelect
+                            {
+                                Value = _profileSel.Value,
+                                Size = ControlSize.Small,
+                                Disabled = running,
+                                Options = options,
+                                ValueChanged = v => _profileSel.Value = v,
+                            },
+                        ],
+                    },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Secondary,
+                        Size = ControlSize.Small,
+                        Disabled = running || _profileSel.Value.Length == 0,
+                        OnClick = _ =>
+                        {
+                            var name = _profileSel.Value;
+                            var err = Engine.LoadProfile(name);
+                            if (err is not null)
+                            {
+                                Engine.SetNotice(err);
+                            }
+                            else
+                            {
+                                _collapsed.Clear();
+                                Engine.SetNotice(Tr("notice.profileLoaded", name));
+                                Refresh();
+                            }
+                        },
+                        Children = [new Text(Tr("ui.profiles.load"))],
+                    },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        Disabled = running || _profileSel.Value.Length == 0,
+                        OnClick = _ =>
+                        {
+                            var name = _profileSel.Value;
+                            if (ProfileStore.Delete(name))
+                            {
+                                _profileSel.Value = string.Empty;
+                                _profiles.Value = ProfileStore.List();
+                                Engine.SetNotice(Tr("notice.profileDeleted", name));
+                            }
+                        },
+                        Children = [new Text(Tr("ui.profiles.delete"))],
+                    },
+                ],
+            });
+        }
+        body.Add(new Div
+        {
+            Style = "display:flex;gap:6px;align-items:center;",
+            Children =
+            [
+                new Div
+                {
+                    Style = "flex:1;min-width:0;display:flex;",
+                    Children =
+                    [
+                        new ArcInput
+                        {
+                            Value = _profileName.Value,
+                            Placeholder = Tr("ui.profiles.namePlaceholder"),
+                            Size = ControlSize.Small,
+                            Disabled = running,
+                            ValueChanged = v => _profileName.Value = v,
+                        },
+                    ],
+                },
+                new ArcButton
+                {
+                    Variant = ButtonVariant.Secondary,
+                    Size = ControlSize.Small,
+                    Disabled = running || _profileName.Value.Trim().Length == 0,
+                    OnClick = _ =>
+                    {
+                        var name = _profileName.Value.Trim();
+                        if (name.Length == 0)
+                        {
+                            Engine.SetNotice(Tr("err.profileEmpty"));
+                            return;
+                        }
+                        var err = Engine.SaveProfile(name);
+                        if (err is not null)
+                        {
+                            Engine.SetNotice(err);
+                            return;
+                        }
+                        _profileName.Value = string.Empty;
+                        _profileSel.Value = name;
+                        _profiles.Value = ProfileStore.List();
+                        Engine.SetNotice(Tr("notice.profileSaved", name));
+                    },
+                    Children = [new Text(Tr("ui.profiles.save"))],
+                },
+            ],
+        });
         return new Card
         {
             Children =
@@ -558,119 +726,7 @@ public sealed partial class SetupPanel : Component
                 new Div
                 {
                     Style = "padding:10px;display:flex;flex-direction:column;gap:8px;",
-                    Children =
-                    [
-                        SectionLabel(Tr("ui.profiles")),
-                        new Div
-                        {
-                            Style = "display:flex;gap:6px;align-items:center;",
-                            Children =
-                            [
-                                new Div
-                                {
-                                    Style = "flex:1;min-width:0;display:flex;",
-                                    Children =
-                                    [
-                                        new ArcSelect
-                                        {
-                                            Value = _profileSel.Value,
-                                            Size = ControlSize.Small,
-                                            Disabled = running,
-                                            Options = options,
-                                            ValueChanged = v => _profileSel.Value = v,
-                                        },
-                                    ],
-                                },
-                                new ArcButton
-                                {
-                                    Variant = ButtonVariant.Secondary,
-                                    Size = ControlSize.Small,
-                                    Disabled = running || _profileSel.Value.Length == 0,
-                                    OnClick = _ =>
-                                    {
-                                        var name = _profileSel.Value;
-                                        var err = Engine.LoadProfile(name);
-                                        if (err is not null)
-                                        {
-                                            Engine.SetNotice(err);
-                                        }
-                                        else
-                                        {
-                                            _collapsed.Clear();
-                                            Engine.SetNotice(Tr("notice.profileLoaded", name));
-                                            Refresh();
-                                        }
-                                    },
-                                    Children = [new Text(Tr("ui.profiles.load"))],
-                                },
-                                new ArcButton
-                                {
-                                    Variant = ButtonVariant.Ghost,
-                                    Size = ControlSize.Small,
-                                    Disabled = running || _profileSel.Value.Length == 0,
-                                    OnClick = _ =>
-                                    {
-                                        var name = _profileSel.Value;
-                                        if (ProfileStore.Delete(name))
-                                        {
-                                            _profileSel.Value = string.Empty;
-                                            _profiles.Value = ProfileStore.List();
-                                            Engine.SetNotice(Tr("notice.profileDeleted", name));
-                                        }
-                                    },
-                                    Children = [new Text(Tr("ui.profiles.delete"))],
-                                },
-                            ],
-                        },
-                        new Div
-                        {
-                            Style = "display:flex;gap:6px;align-items:center;",
-                            Children =
-                            [
-                                new Div
-                                {
-                                    Style = "flex:1;min-width:0;display:flex;",
-                                    Children =
-                                    [
-                                        new ArcInput
-                                        {
-                                            Value = _profileName.Value,
-                                            Placeholder = Tr("ui.profiles.namePlaceholder"),
-                                            Size = ControlSize.Small,
-                                            Disabled = running,
-                                            ValueChanged = v => _profileName.Value = v,
-                                        },
-                                    ],
-                                },
-                                new ArcButton
-                                {
-                                    Variant = ButtonVariant.Secondary,
-                                    Size = ControlSize.Small,
-                                    Disabled = running || _profileName.Value.Trim().Length == 0,
-                                    OnClick = _ =>
-                                    {
-                                        var name = _profileName.Value.Trim();
-                                        if (name.Length == 0)
-                                        {
-                                            Engine.SetNotice(Tr("err.profileEmpty"));
-                                            return;
-                                        }
-                                        var err = Engine.SaveProfile(name);
-                                        if (err is not null)
-                                        {
-                                            Engine.SetNotice(err);
-                                            return;
-                                        }
-                                        _profileName.Value = string.Empty;
-                                        _profileSel.Value = name;
-                                        _profiles.Value = ProfileStore.List();
-                                        Engine.SetNotice(Tr("notice.profileSaved", name));
-                                    },
-                                    Children = [new Text(Tr("ui.profiles.save"))],
-                                },
-                            ],
-                        },
-                    ],
+                    Children = body,
                 },
             ],
         };

@@ -6,6 +6,7 @@ using AwAUI.Platform;
 using AwAUI.UI;
 using AwAUI.WebView;
 using Peapod.Core;
+using ArcButton = AwA.Arc.Button;
 
 namespace Peapod;
 
@@ -21,6 +22,9 @@ public sealed partial class Stage : Component
     public Action<string>? OnSelect { get; set; }
     public Action? OnToggleRecordings { get; set; }
     public Action<string>? OnOpenPanel { get; set; }
+    public Action? OnStop { get; set; }
+    public Action? OnCancelStart { get; set; }
+    public bool SidebarCollapsed { get; set; }
 
     private readonly State<string?> _detailsId = new((string?)null);
     private readonly State<string> _urlDraft = new(string.Empty);
@@ -44,6 +48,31 @@ public sealed partial class Stage : Component
         var pages = Pages;
         if (State.Status is "idle" or "cleanup-error" || pages.Count == 0)
         {
+            var emptyChildren = new NodeList
+            {
+                new Icon(ArcIcons.Globe) { Size = "44px" },
+                new Text(State.Status == "cleanup-error" && State.Message.Length > 0
+                    ? State.Message
+                    : Tr("ui.stage.empty"))
+                {
+                    Style = "font-size:13px;line-height:1.5;max-width:420px;",
+                },
+            };
+            if (SidebarCollapsed)
+            {
+                emptyChildren.Add(new Div
+                {
+                    Style = "display:flex;align-items:center;gap:6px;padding:5px 10px;border-radius:var(--arc-radius-control);background-color:var(--arc-surface-muted);border:1px solid var(--arc-border);max-width:420px;",
+                    Children =
+                    [
+                        new Icon(ArcIcons.PanelLeft) { Size = "13px" },
+                        new Text(Tr("ui.stage.sidebarHidden"))
+                        {
+                            Style = "font-size:12px;line-height:1.45;color:var(--arc-text-muted);text-align:left;white-space:normal;",
+                        },
+                    ],
+                });
+            }
             return new Div
             {
                 Style = "flex:1;min-width:0;min-height:0;width:100%;max-width:100%;overflow:hidden;display:flex;align-items:center;justify-content:center;background-color:var(--arc-background);",
@@ -52,16 +81,7 @@ public sealed partial class Stage : Component
                     new Div
                     {
                         Style = "display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;color:var(--arc-text-muted);padding:24px;text-align:center;",
-                        Children =
-                        [
-                            new Icon(ArcIcons.Globe) { Size = "44px" },
-                            new Text(State.Status == "cleanup-error" && State.Message.Length > 0
-                                ? State.Message
-                                : Tr("ui.stage.empty"))
-                            {
-                                Style = "font-size:13px;line-height:1.5;max-width:420px;",
-                            },
-                        ],
+                        Children = emptyChildren,
                     },
                 ],
             };
@@ -136,6 +156,90 @@ public sealed partial class Stage : Component
 
         var readyCount = pages.Count(p => p.Status == "ready");
         var allReady = readyCount == pages.Count && pages.Count > 0;
+        var headerActions = new NodeList
+        {
+            new Badge
+            {
+                Variant = allReady ? BadgeVariant.Success : BadgeVariant.Warning,
+                ShowDot = true,
+                Children = [new Text(Tr("ui.stage.ready", readyCount, pages.Count))],
+            },
+        };
+        if (SidebarCollapsed)
+        {
+            if (State.Status == "running")
+            {
+                headerActions.Add(new ArcButton
+                {
+                    Variant = ButtonVariant.Danger,
+                    Size = ControlSize.Small,
+                    OnClick = _ => OnStop?.Invoke(),
+                    Children =
+                    [
+                        new Icon(ArcIcons.Square) { Size = "12px" },
+                        new Text(Tr("ui.stop")),
+                    ],
+                });
+            }
+            else if (State.Status == "starting")
+            {
+                headerActions.Add(new ArcButton
+                {
+                    Variant = ButtonVariant.Secondary,
+                    Size = ControlSize.Small,
+                    OnClick = _ => OnCancelStart?.Invoke(),
+                    Children = [new Text(Tr("ui.cancel"))],
+                });
+            }
+        }
+        headerActions.AddRange(
+        [
+            Ui.IconButton(
+                ArcIcons.ShieldCheck,
+                Tr("verify.button"),
+                _ => OnOpenPanel?.Invoke("verify"),
+                disabled: State.Status != "running"),
+            Ui.IconButton(
+                ArcIcons.Columns2,
+                Tr("pagediff.title"),
+                _ => OnOpenPanel?.Invoke("pagediff"),
+                disabled: State.Status != "running"),
+            Ui.IconButton(
+                ArcIcons.Clock,
+                Tr("flow.title"),
+                _ => OnOpenPanel?.Invoke("flow")),
+            Ui.IconButton(
+                ArcIcons.FolderOpen,
+                Tr("evidence.title"),
+                _ => OnOpenPanel?.Invoke("evidence")),
+            Ui.IconButton(
+                ArcIcons.Camera,
+                Tr("ui.shot.button"),
+                _ => Engine.ScreenshotAll(),
+                disabled: State.Status != "running"),
+            free
+                ? Ui.IconButton(
+                    ArcIcons.Maximize2,
+                    Tr("ui.canvas.fit"),
+                    _ =>
+                    {
+                        var size = Root?.Host?.Window.ClientSize;
+                        Engine.FitCanvasLayout(
+                            Math.Max(320, (size?.Width ?? 1200) - (SidebarCollapsed ? 40 : 420)),
+                            Math.Max(320, (size?.Height ?? 800) - 160));
+                    })
+                : new Div(),
+            free
+                ? Ui.IconButton(
+                    ArcIcons.Image,
+                    Tr("ui.canvas.shot"),
+                    e => { _ = CanvasCapture.CaptureCanvasAsync(Engine, Lang); })
+                : new Div(),
+            Ui.IconButton(
+                ArcIcons.Database,
+                Tr("ui.rec.toggle"),
+                _ => OnToggleRecordings?.Invoke()),
+        ]);
         var header = new Div
         {
             Style = "flex:0 0 auto;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 14px;border-bottom:1px solid var(--arc-border);background-color:var(--arc-surface);",
@@ -148,60 +252,7 @@ public sealed partial class Stage : Component
                 new Div
                 {
                     Style = "display:flex;align-items:center;gap:6px;",
-                    Children =
-                    [
-                        new Badge
-                        {
-                            Variant = allReady ? BadgeVariant.Success : BadgeVariant.Warning,
-                            ShowDot = true,
-                            Children = [new Text(Tr("ui.stage.ready", readyCount, pages.Count))],
-                        },
-                        Ui.IconButton(
-                            ArcIcons.ShieldCheck,
-                            Tr("verify.button"),
-                            _ => OnOpenPanel?.Invoke("verify"),
-                            disabled: State.Status != "running"),
-                        Ui.IconButton(
-                            ArcIcons.Columns2,
-                            Tr("pagediff.title"),
-                            _ => OnOpenPanel?.Invoke("pagediff"),
-                            disabled: State.Status != "running"),
-                        Ui.IconButton(
-                            ArcIcons.Clock,
-                            Tr("flow.title"),
-                            _ => OnOpenPanel?.Invoke("flow")),
-                        Ui.IconButton(
-                            ArcIcons.FolderOpen,
-                            Tr("evidence.title"),
-                            _ => OnOpenPanel?.Invoke("evidence")),
-                        Ui.IconButton(
-                            ArcIcons.Camera,
-                            Tr("ui.shot.button"),
-                            _ => Engine.ScreenshotAll(),
-                            disabled: State.Status != "running"),
-                        free
-                            ? Ui.IconButton(
-                                ArcIcons.Maximize2,
-                                Tr("ui.canvas.fit"),
-                                _ =>
-                                {
-                                    var size = Root?.Host?.Window.ClientSize;
-                                    Engine.FitCanvasLayout(
-                                        Math.Max(320, (size?.Width ?? 1200) - 420),
-                                        Math.Max(320, (size?.Height ?? 800) - 160));
-                                })
-                            : new Div(),
-                        free
-                            ? Ui.IconButton(
-                                ArcIcons.Image,
-                                Tr("ui.canvas.shot"),
-                                e => { _ = CanvasCapture.CaptureCanvasAsync(Engine, Lang); })
-                            : new Div(),
-                        Ui.IconButton(
-                            ArcIcons.Database,
-                            Tr("ui.rec.toggle"),
-                            _ => OnToggleRecordings?.Invoke()),
-                    ],
+                    Children = headerActions,
                 },
             ],
         };
