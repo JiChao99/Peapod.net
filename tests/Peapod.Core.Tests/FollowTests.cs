@@ -24,6 +24,156 @@ public class FollowTests
         Assert.Equal(want, NavFollow.MapNavigation(primaryBase, followerBase, raw));
     }
 
+    [Fact]
+    public void InferPlainBases_HandlesPathAndQueryVariants()
+    {
+        var cases = new (string Name, string[] Urls, string[] Want)[]
+        {
+            ("locale variants",
+                ["https://x.com/en-us/docs", "https://x.com/zh-cn/docs", "https://x.com/ja-jp/docs"],
+                ["https://x.com/en-us", "https://x.com/zh-cn", "https://x.com/ja-jp"]),
+            ("identical urls",
+                ["https://x.com/docs/intro", "https://x.com/docs/intro"],
+                ["https://x.com", "https://x.com"]),
+            ("query variants",
+                ["https://x.com/?lang=0", "https://x.com/?lang=2"],
+                ["https://x.com?lang=0", "https://x.com?lang=2"]),
+            ("shared query values",
+                ["https://x.com/?lang=0", "https://x.com/?lang=0"],
+                ["https://x.com", "https://x.com"]),
+            ("query variant absent on one page",
+                ["https://x.com/?lang=0", "https://x.com/?lang=2", "https://x.com/"],
+                ["https://x.com?lang=0", "https://x.com?lang=2", "https://x.com"]),
+            ("path and query variants",
+                ["https://x.com/en?lang=0", "https://x.com/de?lang=2"],
+                ["https://x.com/en?lang=0", "https://x.com/de?lang=2"]),
+            ("shared first segment",
+                ["https://x.com/docs/a", "https://x.com/docs/b"],
+                ["https://x.com", "https://x.com"]),
+            ("different hosts",
+                ["https://a.com/en-us/p", "https://b.com/zh-cn/p"],
+                ["https://a.com", "https://b.com"]),
+            ("root among variants",
+                ["https://x.com/en-us/p", "https://x.com/zh-cn/p", "https://x.com/"],
+                ["https://x.com/en-us", "https://x.com/zh-cn", "https://x.com"]),
+        };
+        foreach (var c in cases)
+        {
+            var got = NavFollow.InferPlainBases(c.Urls);
+            Assert.Equal(c.Want, got);
+        }
+    }
+
+    [Fact]
+    public void BuildRequest_PreservesPathVariantsForFollowers()
+    {
+        var engine = new PeapodEngine();
+        engine.Configs.Clear();
+        engine.Configs.Add(new PageConfig { Id = "c1", Url = "https://x.com/en-us/docs" });
+        engine.Configs.Add(new PageConfig { Id = "c2", Url = "https://x.com/zh-cn/docs" });
+        engine.Configs.Add(new PageConfig { Id = "c3", Url = "https://x.com/ja-jp/docs" });
+        var (req, err) = engine.BuildRequest();
+        Assert.Null(err);
+        Assert.Equal(
+            ["https://x.com/en-us", "https://x.com/zh-cn", "https://x.com/ja-jp"],
+            req.Pages.Select(p => p.Base).ToArray());
+        Assert.Equal(
+            "https://x.com/zh-cn/products?q=1",
+            NavFollow.MapNavigation(req.Pages[0].Base, req.Pages[1].Base, "https://x.com/en-us/products?q=1"));
+    }
+
+    [Fact]
+    public void BuildRequest_PreservesQueryVariantsForFollowers()
+    {
+        var engine = new PeapodEngine();
+        engine.Configs.Clear();
+        engine.Configs.Add(new PageConfig { Id = "c1", Url = "https://example.com/?lang=0" });
+        engine.Configs.Add(new PageConfig { Id = "c2", Url = "https://example.com/?lang=2" });
+        var (req, err) = engine.BuildRequest();
+        Assert.Null(err);
+        Assert.Equal("https://example.com/?lang=0", req.Pages[0].Url);
+        Assert.Equal("https://example.com/?lang=2", req.Pages[1].Url);
+        Assert.Equal("https://example.com/home?lang=2",
+            NavFollow.MapNavigation(req.Pages[0].Base, req.Pages[1].Base, "https://example.com/home"));
+        Assert.Equal("https://example.com/home?page=3&lang=2",
+            NavFollow.MapNavigation(req.Pages[0].Base, req.Pages[1].Base, "https://example.com/home?page=3&lang=0"));
+    }
+
+    [Fact]
+    public void SameFollowUrl_ComparesSemanticDocumentIdentity()
+    {
+        var cases = new (string A, string B, bool Want)[]
+        {
+            ("https://x.com/s?lang=2&page=2", "https://x.com/s?lang=2&page=2", true),
+            ("https://x.com/s?lang=2&page=2", "https://x.com/s?page=2&lang=2", true),
+            ("https://X.com/s", "https://x.com/s", true),
+            ("https://x.com/s?lang=2", "https://x.com/s?lang=0", false),
+            ("https://x.com/s?lang=2", "https://x.com/s", false),
+            ("https://x.com/s", "https://x.com/t", false),
+            ("https://x.com/s#top", "https://x.com/s#bottom", false),
+            ("https://x.com/s#top", "https://x.com/s", false),
+            ("https://x.com/?t=a&t=b", "https://x.com/?t=b&t=a", false),
+            ("https://x.com/s?q=100%", "https://x.com/s?q=100%", true),
+            ("https://x.com/s?q=100%&lang=2", "https://x.com/s?lang=2&q=100%", false),
+            ("", "https://x.com", false),
+        };
+        foreach (var c in cases)
+        {
+            Assert.Equal(c.Want, NavFollow.SameFollowUrl(c.A, c.B));
+        }
+
+        var normalized = new (string A, string B, bool Want)[]
+        {
+            ("https://x.com/zh", "https://x.com/zh/", true),
+            ("https://x.com/zh/", "https://x.com/zh", true),
+            ("https://x.com/zh", "https://x.com/en", false),
+            ("https://x.com/zh?a=1", "https://x.com/zh/?a=1", true),
+            ("https://x.com/zh?a=1", "https://x.com/zh?a=2", false),
+            ("https://x.com/", "https://x.com", true),
+        };
+        foreach (var c in normalized)
+        {
+            Assert.Equal(c.Want, NavFollow.SameFollowUrlNormalized(c.A, c.B));
+        }
+    }
+
+    [Fact]
+    public void FollowTargetsAndReconcile_AcceptReorderedQueryVariants()
+    {
+        var app = new PeapodEngine { _status = "running" };
+        var primary = new PageRecord
+        {
+            Id = "p1",
+            Base = "https://x.com?lang=0",
+            Url = "https://x.com/shop?page=2&lang=0",
+            IsPrimary = true,
+            Host = new FakeHost(),
+        };
+        var follower = new PageRecord
+        {
+            Id = "p2",
+            Base = "https://x.com?lang=2",
+            Url = "https://x.com/?lang=2",
+            SyncOn = true,
+            Status = "ready",
+            Host = new FakeHost(),
+        };
+        app._pages["p1"] = primary;
+        app._pages["p2"] = follower;
+        app._order.AddRange(["p1", "p2"]);
+        app._primaryId = "p1";
+        follower.NavPendingAt = DateTime.UtcNow;
+
+        var targets = app.FollowTargetsLocked(primary, "https://x.com/shop?page=2&lang=0");
+        Assert.Empty(targets);
+        Assert.Equal("https://x.com/shop?page=2&lang=2", follower.PendingNav);
+
+        follower.NavPendingAt = default;
+        follower.Url = "https://x.com/shop?lang=2&page=2";
+        Assert.Equal(string.Empty, app.ReconcileNavLocked(follower, false));
+        Assert.Empty(app.FollowTargetsLocked(primary, "https://x.com/shop?page=2&lang=0"));
+    }
+
     private sealed class FakeHost : IPageHost
     {
         public readonly List<string> Loaded = [];

@@ -398,6 +398,7 @@ public sealed partial class PeapodEngine
             }
         }
         var pages = new List<ResolvedPage>(Configs.Count);
+        var plainUrls = tmpl.Length == 0 ? new List<string>(Configs.Count) : null;
         for (var i = 0; i < Configs.Count; i++)
         {
             var cfg = Configs[i];
@@ -415,6 +416,7 @@ public sealed partial class PeapodEngine
                     return (new StartRequest(), Tr("err.pageURL", CfgName(cfg, i), err));
                 }
                 bas = Urls.OriginOf(raw);
+                plainUrls?.Add(raw);
             }
             else
             {
@@ -466,6 +468,14 @@ public sealed partial class PeapodEngine
             }
             pages.Add(new ResolvedPage(CfgName(cfg, i), raw, bas, ClampRes(cfg.ResW, ResW), ClampRes(cfg.ResH, ResH), injectJS,
                 cfg.CanvasX, cfg.CanvasY, cfg.CanvasW));
+        }
+        if (plainUrls is not null)
+        {
+            var bases = NavFollow.InferPlainBases(plainUrls);
+            for (var i = 0; i < pages.Count; i++)
+            {
+                pages[i] = pages[i] with { Base = bases[i] };
+            }
         }
         var req = new StartRequest
         {

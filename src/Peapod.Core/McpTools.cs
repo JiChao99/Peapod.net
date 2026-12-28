@@ -438,6 +438,7 @@ public static class McpTools
         var (defW, defH) = mode == "mobile" ? (390d, 844d) : (1280d, 800d);
 
         var pages = new List<ResolvedPage>(pagesNode.Count);
+        var plainUrls = template.Length == 0 ? new List<string>(pagesNode.Count) : null;
         for (var i = 0; i < pagesNode.Count; i++)
         {
             if (pagesNode[i] is not JsonObject p)
@@ -470,6 +471,7 @@ public static class McpTools
                     return (null, I18n.Tr(lang, "err.pageURL", displayName, err));
                 }
                 bas = Urls.OriginOf(raw);
+                plainUrls?.Add(raw);
             }
             else
             {
@@ -520,6 +522,14 @@ public static class McpTools
             }
             pages.Add(new ResolvedPage(displayName, raw, bas,
                 PeapodEngine.ClampRes(resW ?? 0, defW), PeapodEngine.ClampRes(resH ?? 0, defH), injectJS));
+        }
+        if (plainUrls is not null)
+        {
+            var bases = NavFollow.InferPlainBases(plainUrls);
+            for (var i = 0; i < pages.Count; i++)
+            {
+                pages[i] = pages[i] with { Base = bases[i] };
+            }
         }
         var req = new StartRequest
         {
